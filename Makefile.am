@@ -2,6 +2,7 @@ EXTRA_DIST = \
 	BSDCOPYING \
 	SECURITY \
 	build-aux/mtr.bat \
+	packaging/termux/build.sh \
 	img/mtr_icon.xpm \
 	img/mtr.png
 
@@ -13,7 +14,8 @@ TESTS = \
 	format-count-test \
 	test/cmdparse.py \
 	test/param.py \
-	test/probe.py
+	test/probe.py \
+	test/unprivileged-udp.py
 
 TEST_FILES = \
 	test/capability-drop.py \
@@ -23,6 +25,8 @@ TEST_FILES = \
 	test/mtrpacket.py \
 	test/param.py \
 	test/probe.py \
+	test/unprivileged-udp.c \
+	test/unprivileged-udp.py \
 	test/lint.sh
 EXTRA_DIST += $(TEST_FILES)
 
@@ -144,7 +148,7 @@ dist_windows_aux = \
 	$(srcdir)/AUTHORS \
 	$(srcdir)/BSDCOPYING \
 	$(srcdir)/COPYING \
-	$(srcdir)/README \
+	$(srcdir)/README.md \
 	$(srcdir)/NEWS
 
 distwindir = $(distdir)-win-$(host_cpu)

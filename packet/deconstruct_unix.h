@@ -45,11 +45,12 @@ void handle_received_ip6_packet(
 
 void handle_error_queue_packet(
     struct net_state_t *net_state,
-    const struct sockaddr_storage *remote_addr,
+    const struct sockaddr_storage *destination,
+    const struct sockaddr_storage *offender,
     int icmp_result,
-    int proto,
-    char *packet,
-    int packet_length,
+    int protocol,
+    const void *payload,
+    size_t length,
     struct timeval *timestamp);
 
 #endif

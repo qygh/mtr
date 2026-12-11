@@ -186,14 +186,12 @@ bool is_ip_version_supported(
 
 /*  On Windows, we only support ICMP probes  */
 bool is_protocol_supported(
-    struct net_state_t * net_state,
-    int protocol)
+    struct net_state_t *net_state,
+    int protocol,
+    int ip_version)
 {
-    if (protocol == IPPROTO_ICMP) {
-        return true;
-    }
-
-    return false;
+    return protocol == IPPROTO_ICMP &&
+        (ip_version == 0 || is_ip_version_supported(net_state, ip_version));
 }
 
 /*  Set the back pointer to the net_state when a probe is allocated  */

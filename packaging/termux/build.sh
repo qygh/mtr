@@ -1,0 +1,11 @@
+#!/bin/sh
+# Build and install the terminal MTR tools from a Termux checkout.
+set -eu
+
+: "${PREFIX:?Run this script inside the Termux shell}"
+cd "$(dirname "$0")/../.."
+
+./bootstrap.sh
+./configure --prefix="$PREFIX" --without-gtk --without-ipinfo
+make "$@" mtr mtr-packet
+install -m 0755 mtr mtr-packet "$PREFIX/bin"

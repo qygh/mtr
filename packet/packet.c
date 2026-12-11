@@ -87,9 +87,11 @@ static
 int drop_elevated_permissions(
     void)
 {
-    /*  Drop any suid permissions granted  */
-    if (setgid(getgid()) || setuid(getuid())) {
-        return -1;
+    /*  Change identities only when the executable was started set-ID.  */
+    if (geteuid() != getuid() || getegid() != getgid()) {
+        if (setgid(getgid()) || setuid(getuid())) {
+            return -1;
+        }
     }
 
     if (geteuid() != getuid() || getegid() != getgid()) {

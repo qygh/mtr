@@ -66,9 +66,11 @@ const char *find_parameter(
 static
 const char *check_protocol_support(
     struct net_state_t *net_state,
-    int protocol)
+    int protocol,
+    int ip_version)
 {
-    if (is_protocol_supported(net_state, protocol)) {
+    if ((ip_version == 0 || is_ip_version_supported(net_state, ip_version)) &&
+        is_protocol_supported(net_state, protocol, ip_version)) {
         return "ok";
     } else {
         return "no";
@@ -92,7 +94,8 @@ const char *check_ip_version_support(
 static
 const char *check_support(
     const char *feature,
-    struct net_state_t *net_state)
+    struct net_state_t *net_state,
+    int ip_version)
 {
     if (!strcmp(feature, "version")) {
         return PACKAGE_VERSION;
@@ -111,19 +114,19 @@ const char *check_support(
     }
 
     if (!strcmp(feature, COMMAND_PROTOCOL_ICMP)) {
-        return check_protocol_support(net_state, IPPROTO_ICMP);
+        return check_protocol_support(net_state, IPPROTO_ICMP, ip_version);
     }
 
     if (!strcmp(feature, COMMAND_PROTOCOL_UDP)) {
-        return check_protocol_support(net_state, IPPROTO_UDP);
+        return check_protocol_support(net_state, IPPROTO_UDP, ip_version);
     }
 
     if (!strcmp(feature, COMMAND_PROTOCOL_TCP)) {
-        return check_protocol_support(net_state, IPPROTO_TCP);
+        return check_protocol_support(net_state, IPPROTO_TCP, ip_version);
     }
 #ifdef IPPROTO_SCTP
     if (!strcmp(feature, COMMAND_PROTOCOL_SCTP)) {
-        return check_protocol_support(net_state, IPPROTO_SCTP);
+        return check_protocol_support(net_state, IPPROTO_SCTP, ip_version);
     }
 #endif
 
@@ -144,6 +147,8 @@ void check_support_command(
 {
     const char *feature;
     const char *support;
+    const char *version;
+    int ip_version = 0;
 
     feature = find_parameter(command, "feature");
     if (feature == NULL) {
@@ -151,7 +156,19 @@ void check_support_command(
         return;
     }
 
-    support = check_support(feature, net_state);
+    version = find_parameter(command, "ip-version");
+    if (version != NULL) {
+        if (!strcmp(version, "4")) {
+            ip_version = 4;
+        } else if (!strcmp(version, "6")) {
+            ip_version = 6;
+        } else {
+            printf("%d invalid-argument\n", command->token);
+            return;
+        }
+    }
+
+    support = check_support(feature, net_state, ip_version);
     printf("%d feature-support support %s\n", command->token, support);
 }
 
@@ -305,7 +322,7 @@ bool validate_probe_parameters(
         return false;
     }
 
-    if (!is_protocol_supported(net_state, param->protocol)) {
+    if (!is_protocol_supported(net_state, param->protocol, param->ip_version)) {
         printf("%d invalid-argument reason protocol-not-supported\n",
                param->command_token);
 
@@ -393,7 +410,7 @@ void dispatch_buffer_commands(
         buffer->incoming_buffer[buffer->incoming_read_position] = 0;
 
         /*  Find the next newline, which terminates command requests  */
-        end_of_command = index(buffer->incoming_buffer, '\n');
+        end_of_command = strchr(buffer->incoming_buffer, '\n');
         if (end_of_command == NULL) {
             /*
                No newlines found, so any data we've read so far is

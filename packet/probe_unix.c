@@ -42,84 +42,59 @@
 #include "deconstruct_unix.h"
 #include "timeval.h"
 
-/*  A wrapper around sendto for mixed IPv4 and IPv6 sending  */
+#ifdef HAVE_LINUX_ERRQUEUE_H
+static bool receive_error_queue(
+    struct net_state_t *net_state, int fd, int family, int protocol);
+#endif
+
+/*  Send an already constructed probe through its selected socket.  */
 static
 int send_packet(
-    const struct net_state_t *net_state,
+    struct net_state_t *net_state,
     const struct probe_param_t *param,
-    int sequence,
     const char *packet,
     int packet_size,
     const struct sockaddr_storage *sockaddr)
 {
-    struct sockaddr_storage dst;
-    int send_socket = 0;
-    int sockaddr_length;
+    const struct net_state_platform_t *platform = &net_state->platform;
+    struct sockaddr_storage dst = *sockaddr;
+    bool ipv4 = dst.ss_family == AF_INET;
+    bool raw = ipv4 ? platform->ip4_socket_raw : platform->ip6_socket_raw;
+    int fd;
+    int sent;
 
-    memcpy(&dst, sockaddr, sizeof(struct sockaddr_storage));
-
-    if (sockaddr->ss_family == AF_INET6) {
-        sockaddr_length = sizeof(struct sockaddr_in6);
-
-        if (param->protocol == IPPROTO_ICMP) {
-            if (net_state->platform.ip6_socket_raw) {
-                send_socket = net_state->platform.icmp6_send_socket;
-            } else {
-                send_socket = net_state->platform.ip6_txrx_icmp_socket;
-            }
-        } else if (param->protocol == IPPROTO_UDP) {
-            if (net_state->platform.ip6_socket_raw) {
-                send_socket = net_state->platform.udp6_send_socket;
-                /* we got a ipv6 udp raw socket
-                 * the remote port is in the payload
-                 * we do not set in the sockaddr
-                 */
-                *sockaddr_port_offset(&dst) = 0;
-            } else {
-                send_socket = net_state->platform.ip6_txrx_udp_socket;
-                if (param->dest_port) {
-                    *sockaddr_port_offset(&dst) = htons(param->dest_port);
-                } else {
-                    *sockaddr_port_offset(&dst) = sequence;
-                }
-            }
+    if (param->protocol == IPPROTO_ICMP) {
+        fd = ipv4 ?
+            (raw ? platform->icmp4_send_socket : platform->ip4_txrx_icmp_socket) :
+            (raw ? platform->icmp6_send_socket : platform->ip6_txrx_icmp_socket);
+    } else {
+        fd = ipv4 ?
+            (raw ? platform->udp4_send_socket : platform->ip4_txrx_udp_socket) :
+            (raw ? platform->udp6_send_socket : platform->ip6_txrx_udp_socket);
+        if (raw) {
+            /*  The UDP destination port is in the packet header.  */
+            *sockaddr_port_offset(&dst) = 0;
         }
-    } else if (sockaddr->ss_family == AF_INET) {
-        sockaddr_length = sizeof(struct sockaddr_in);
-
-        if (param->protocol == IPPROTO_ICMP) {
-            if (net_state->platform.ip4_socket_raw) {
-                send_socket = net_state->platform.icmp4_send_socket;
-            } else {
-                send_socket = net_state->platform.ip4_txrx_icmp_socket;
-            }
-        } else if (param->protocol == IPPROTO_UDP) {
-            if (net_state->platform.ip4_socket_raw) {
-                send_socket = net_state->platform.udp4_send_socket;
-                /* we got a ipv4 udp raw socket
-                 * the remote port is in the payload
-                 * we do not set in the sockaddr
-                 */
-                *sockaddr_port_offset(&dst) = 0;
-            } else {
-                send_socket = net_state->platform.ip4_txrx_udp_socket;
-                if (param->dest_port) {
-                    *sockaddr_port_offset(&dst) = htons(param->dest_port);
-                } else {
-                    *sockaddr_port_offset(&dst) = sequence;
-                }
-            }
-        }
-
     }
 
-    if (send_socket == 0) {
-        errno = EINVAL;
-        return -1;
-    }
+    sent = sendto(fd, packet, packet_size, 0,
+                  (struct sockaddr *)&dst, sockaddr_size(&dst));
+#ifdef HAVE_LINUX_ERRQUEUE_H
+    if (sent < 0 && !raw) {
+        int saved_errno = errno;
 
-    return sendto(send_socket, packet, packet_size, 0,
-                  (struct sockaddr *) &dst, sockaddr_length);
+        /*
+           A shared datagram socket can return an earlier probe's queued
+           error on sendto().  Retry once if there was an error to drain.
+        */
+        if (receive_error_queue(net_state, fd, dst.ss_family, param->protocol)) {
+            return sendto(fd, packet, packet_size, 0,
+                          (struct sockaddr *)&dst, sockaddr_size(&dst));
+        }
+        errno = saved_errno;
+    }
+#endif
+    return sent;
 }
 
 /*
@@ -175,7 +150,7 @@ void check_length_order(
     }
 
     bytes_sent =
-        send_packet(net_state, &param, MIN_PORT, packet, packet_size,
+        send_packet(net_state, &param, packet, packet_size,
                     &p0.remote_addr);
     if (bytes_sent > 0) {
         return;
@@ -192,7 +167,7 @@ void check_length_order(
     }
 
     bytes_sent =
-        send_packet(net_state, &param, MIN_PORT, packet, packet_size,
+        send_packet(net_state, &param, packet, packet_size,
                     &p0.remote_addr);
     if (bytes_sent < 0) {
         error(EXIT_FAILURE, errno, "Unable to send with swapped length");
@@ -279,55 +254,24 @@ int open_ip4_sockets_raw(
 }
 
 #ifdef HAVE_LINUX_ERRQUEUE_H
-/*  Open DGRAM sockets for sending/receiving IPv4 packets  */
+/*  A datagram transport needs the error queue to receive hop replies.  */
 static
-int open_ip4_sockets_dgram(
-    struct net_state_t *net_state)
+int open_error_queue_socket(int family, int protocol)
 {
-    int udp_socket;
-    int icmp_socket, icmp_tmp_socket;
-#ifdef HAVE_LINUX_ERRQUEUE_H
-    int val = 1;
-#endif
+    int fd = socket(family, SOCK_DGRAM, protocol);
+    int level = family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
+    int option = family == AF_INET ? IP_RECVERR : IPV6_RECVERR;
+    int enable = 1;
 
-    icmp_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
-    if (icmp_socket == -1) {
-        return -1;
-    }
-#ifdef HAVE_LINUX_ERRQUEUE_H
-    if (setsockopt(icmp_socket, SOL_IP, IP_RECVERR, &val, sizeof(val)) < 0) {
-        close(icmp_socket);
-        return -1;
-    }
-#endif
-
-    udp_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (udp_socket == -1) {
-        close(icmp_socket);
-        return -1;
-    }
-#ifdef HAVE_LINUX_ERRQUEUE_H
-    if (setsockopt(udp_socket, SOL_IP, IP_RECVERR, &val, sizeof(val)) < 0) {
-        close(icmp_socket);
-        close(udp_socket);
-        return -1;
-    }
-#endif
-
-    icmp_tmp_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
-    if (icmp_tmp_socket == -1) {
-        close(icmp_socket);
-        close(udp_socket);
+    if (fd >= 0 &&
+        setsockopt(fd, level, option, &enable, sizeof(enable)) < 0) {
+        int saved_errno = errno;
+        close(fd);
+        errno = saved_errno;
         return -1;
     }
 
-    net_state->platform.ip4_present = true;
-    net_state->platform.ip4_socket_raw = false;
-    net_state->platform.ip4_txrx_icmp_socket = icmp_socket;
-    net_state->platform.ip4_tmp_icmp_socket = icmp_tmp_socket;
-    net_state->platform.ip4_txrx_udp_socket = udp_socket;
-
-    return 0;
+    return fd;
 }
 #endif
 
@@ -369,51 +313,6 @@ int open_ip6_sockets_raw(
     return 0;
 }
 
-#ifdef HAVE_LINUX_ERRQUEUE_H
-/*  Open DGRAM sockets for sending/receiving IPv6 packets  */
-static
-int open_ip6_sockets_dgram(
-    struct net_state_t *net_state)
-{
-    int icmp_socket;
-    int udp_socket;
-#ifdef HAVE_LINUX_ERRQUEUE_H
-    int val = 1;
-#endif
-
-    icmp_socket = socket(AF_INET6, SOCK_DGRAM, IPPROTO_ICMPV6);
-    if (icmp_socket == -1) {
-        return -1;
-    }
-#ifdef HAVE_LINUX_ERRQUEUE_H
-    if (setsockopt(icmp_socket, SOL_IPV6, IPV6_RECVERR, &val, sizeof(val)) < 0) {
-        close(icmp_socket);
-        return -1;
-    }
-#endif
-
-    udp_socket = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
-    if (udp_socket == -1) {
-        close(icmp_socket);
-        return -1;
-    }
-#ifdef HAVE_LINUX_ERRQUEUE_H
-    if (setsockopt(udp_socket, SOL_IPV6, IPV6_RECVERR, &val, sizeof(val)) < 0) {
-        close(icmp_socket);
-        close(udp_socket);
-        return -1;
-    }
-#endif
-
-    net_state->platform.ip6_present = true;
-    net_state->platform.ip6_socket_raw = false;
-    net_state->platform.ip6_txrx_icmp_socket = icmp_socket;
-    net_state->platform.ip6_txrx_udp_socket = udp_socket;
-
-    return 0;
-}
-#endif
-
 /*
     The first half of the net state initialization.  Since this
     happens with elevated privileges, this is kept as minimal
@@ -428,22 +327,34 @@ void init_net_state_privileged(
     memset(net_state, 0, sizeof(struct net_state_t));
 
     net_state->platform.next_sequence = MIN_PORT;
+    net_state->platform.ip4_txrx_icmp_socket = -1;
+    net_state->platform.ip4_txrx_udp_socket = -1;
+    net_state->platform.ip6_txrx_icmp_socket = -1;
+    net_state->platform.ip6_txrx_udp_socket = -1;
 
     if (open_ip4_sockets_raw(net_state)) {
 #ifdef HAVE_LINUX_ERRQUEUE_H
-        /* fall back to using unprivileged sockets */
-        if (open_ip4_sockets_dgram(net_state)) {
-            ip4_err = errno;
-        }
+        net_state->platform.ip4_txrx_icmp_socket =
+            open_error_queue_socket(AF_INET, IPPROTO_ICMP);
+        net_state->platform.ip4_txrx_udp_socket =
+            open_error_queue_socket(AF_INET, IPPROTO_UDP);
+        net_state->platform.ip4_present =
+            net_state->platform.ip4_txrx_icmp_socket >= 0 ||
+            net_state->platform.ip4_txrx_udp_socket >= 0;
 #endif
+        ip4_err = errno;
     }
     if (open_ip6_sockets_raw(net_state)) {
 #ifdef HAVE_LINUX_ERRQUEUE_H
-        /* fall back to using unprivileged sockets */
-        if (open_ip6_sockets_dgram(net_state)) {
-            ip6_err = errno;
-        }
+        net_state->platform.ip6_txrx_icmp_socket =
+            open_error_queue_socket(AF_INET6, IPPROTO_ICMPV6);
+        net_state->platform.ip6_txrx_udp_socket =
+            open_error_queue_socket(AF_INET6, IPPROTO_UDP);
+        net_state->platform.ip6_present =
+            net_state->platform.ip6_txrx_icmp_socket >= 0 ||
+            net_state->platform.ip6_txrx_udp_socket >= 0;
 #endif
+        ip6_err = errno;
     }
 
     /*
@@ -458,6 +369,33 @@ void init_net_state_privileged(
     }
 }
 
+struct reply_socket_t {
+    int fd;
+    int family;
+    int datagram_protocol;
+};
+
+enum { REPLY_SOCKET_COUNT = 6 };
+
+struct reply_sockets_t {
+    struct reply_socket_t sockets[REPLY_SOCKET_COUNT];
+};
+
+static
+struct reply_sockets_t get_reply_sockets(const struct net_state_t *net_state)
+{
+    const struct net_state_platform_t *platform = &net_state->platform;
+
+    return (struct reply_sockets_t) {{
+        {platform->ip4_socket_raw ? platform->ip4_recv_socket : -1, AF_INET, 0},
+        {platform->ip6_socket_raw ? platform->ip6_recv_socket : -1, AF_INET6, 0},
+        {platform->ip4_txrx_icmp_socket, AF_INET, IPPROTO_ICMP},
+        {platform->ip4_txrx_udp_socket, AF_INET, IPPROTO_UDP},
+        {platform->ip6_txrx_icmp_socket, AF_INET6, IPPROTO_ICMP},
+        {platform->ip6_txrx_udp_socket, AF_INET6, IPPROTO_UDP}
+    }};
+}
+
 /*
     The second half of net state initialization, which is run
     at normal privilege levels.
@@ -465,20 +403,15 @@ void init_net_state_privileged(
 void init_net_state(
     struct net_state_t *net_state)
 {
-    if (net_state->platform.ip4_socket_raw) {
-        set_socket_nonblocking(net_state->platform.ip4_recv_socket);
-    } else {
-        set_socket_nonblocking(net_state->platform.ip4_txrx_icmp_socket);
-        set_socket_nonblocking(net_state->platform.ip4_txrx_udp_socket);
-    }
-    if (net_state->platform.ip6_socket_raw) {
-        set_socket_nonblocking(net_state->platform.ip6_recv_socket);
-    } else {
-        set_socket_nonblocking(net_state->platform.ip6_txrx_icmp_socket);
-        set_socket_nonblocking(net_state->platform.ip6_txrx_udp_socket);
+    struct reply_sockets_t replies = get_reply_sockets(net_state);
+
+    for (int i = 0; i < REPLY_SOCKET_COUNT; i++) {
+        if (replies.sockets[i].fd >= 0) {
+            set_socket_nonblocking(replies.sockets[i].fd);
+        }
     }
 
-    if (net_state->platform.ip4_present) {
+    if (net_state->platform.ip4_socket_raw) {
         check_length_order(net_state);
     }
 
@@ -502,17 +435,24 @@ bool is_ip_version_supported(
     }
 }
 
-/*  Returns true if we can transmit probes using the specified protocol  */
+/*  An IP version of zero queries support on any family.  */
 bool is_protocol_supported(
-    struct net_state_t * net_state,
-    int protocol)
+    struct net_state_t *net_state,
+    int protocol,
+    int ip_version)
 {
-    if (protocol == IPPROTO_ICMP) {
-        return true;
-    }
+    if (protocol == IPPROTO_ICMP || protocol == IPPROTO_UDP) {
+        int ip4_socket = protocol == IPPROTO_ICMP ?
+            net_state->platform.ip4_txrx_icmp_socket :
+            net_state->platform.ip4_txrx_udp_socket;
+        int ip6_socket = protocol == IPPROTO_ICMP ?
+            net_state->platform.ip6_txrx_icmp_socket :
+            net_state->platform.ip6_txrx_udp_socket;
 
-    if (protocol == IPPROTO_UDP) {
-        return true;
+        return ((ip_version == 0 || ip_version == 4) &&
+                (net_state->platform.ip4_socket_raw || ip4_socket >= 0)) ||
+               ((ip_version == 0 || ip_version == 6) &&
+                (net_state->platform.ip6_socket_raw || ip6_socket >= 0));
     }
 
     if (protocol == IPPROTO_TCP) {
@@ -638,12 +578,20 @@ void send_probe(
     }
 
     if (packet_size > 0) {
-        if (send_packet(net_state, param, probe->sequence,
-                        packet, packet_size, &probe->remote_addr) == -1) {
+        bool raw = param->ip_version == 4 ?
+            net_state->platform.ip4_socket_raw :
+            net_state->platform.ip6_socket_raw;
 
+        if (send_packet(net_state, param, packet, packet_size,
+                        &probe->remote_addr) < 0) {
             report_packet_error(param->command_token);
             free_probe(net_state, probe);
             return;
+        }
+
+        if (!raw) {
+            probe->platform.datagram_protocol = param->protocol;
+            probe->platform.udp_fixed_dest_port = param->dest_port != 0;
         }
     }
 
@@ -709,149 +657,175 @@ void receive_probe(
                      remote_addr, round_trip_us, mpls_count, mpls);
 }
 
+#ifdef HAVE_LINUX_ERRQUEUE_H
+static
+bool same_ip_address(
+    const struct sockaddr_storage *a, const struct sockaddr_storage *b)
+{
+    return a->ss_family == b->ss_family &&
+        memcmp(sockaddr_addr_offset(a), sockaddr_addr_offset(b),
+               sockaddr_addr_size(a)) == 0;
+}
+
 /*
-    Read all available packets through our receiving raw socket, and
-    handle any responses to probes we have previously sent.
+    The error queue provides the original destination in msg_name and the
+    router or destination that sent the ICMP error in the control message.
 */
 static
-void receive_replies_from_recv_socket(
+void handle_queued_error(
     struct net_state_t *net_state,
-    int socket,
-    received_packet_func_t handle_received_packet)
+    struct msghdr *msg,
+    int family,
+    int protocol,
+    const void *payload,
+    size_t length,
+    struct timeval *timestamp)
 {
-    char packet[PACKET_BUFFER_SIZE];
-    int packet_length;
-    struct sockaddr_storage remote_addr;
-    struct timeval timestamp;
-    int flag = 0;
-#ifdef HAVE_LINUX_ERRQUEUE_H
-    struct cmsghdr *cm;
-    struct sock_extended_err *ee = NULL;
-    bool icmp_connrefused_received = false;
-    bool icmp_hostunreach_received = false;
-#endif
+    const struct sockaddr_storage *destination = msg->msg_name;
+    size_t address_size = family == AF_INET ? sizeof(struct sockaddr_in) :
+                                             sizeof(struct sockaddr_in6);
+    int level = family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
+    int option = family == AF_INET ? IP_RECVERR : IPV6_RECVERR;
+    int origin = family == AF_INET ? SO_EE_ORIGIN_ICMP : SO_EE_ORIGIN_ICMP6;
+    int exceeded = family == AF_INET ? ICMP_TIME_EXCEEDED : ICMP6_TIME_EXCEEDED;
+    int unreachable = family == AF_INET ? ICMP_DEST_UNREACH : ICMP6_DEST_UNREACH;
+    int port_unreachable = family == AF_INET ? ICMP_PORT_UNREACH :
+                                              ICMP6_PORT_UNREACH;
 
-    /*  Read until no more packets are available  */
+    if (msg->msg_flags & MSG_CTRUNC || msg->msg_namelen < address_size ||
+        destination->ss_family != family) {
+        return;
+    }
+
+    for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(msg); cmsg != NULL;
+         cmsg = CMSG_NXTHDR(msg, cmsg)) {
+        const struct sock_extended_err *extended_error;
+        struct sockaddr_storage offender = {0};
+        int result;
+
+        if (cmsg->cmsg_level != level || cmsg->cmsg_type != option ||
+            cmsg->cmsg_len < CMSG_LEN(sizeof(*extended_error) + address_size)) {
+            continue;
+        }
+
+        extended_error = (const struct sock_extended_err *) CMSG_DATA(cmsg);
+        if (extended_error->ee_origin != origin) {
+            continue;
+        }
+
+        memcpy(&offender, SO_EE_OFFENDER(extended_error), address_size);
+        if (offender.ss_family != family) {
+            continue;
+        }
+
+        if (extended_error->ee_type == exceeded && extended_error->ee_code == 0) {
+            result = ICMP_TIME_EXCEEDED;
+        } else if (extended_error->ee_type == unreachable) {
+            result = ICMP_DEST_UNREACH;
+            if (protocol == IPPROTO_UDP &&
+                extended_error->ee_code == port_unreachable &&
+                same_ip_address(destination, &offender)) {
+                result = ICMP_ECHOREPLY;
+            }
+        } else {
+            continue;
+        }
+
+        handle_error_queue_packet(net_state, destination, &offender, result,
+                                  protocol, payload, length, timestamp);
+        return;
+    }
+}
+
+static
+bool receive_error_queue(
+    struct net_state_t *net_state, int fd, int family, int protocol)
+{
+    bool drained = false;
+
     while (true) {
-        struct iovec iov;
-        struct msghdr msg;
-        char control[1024];
+        char packet[PACKET_BUFFER_SIZE];
+        struct sockaddr_storage destination;
+        struct timeval timestamp;
+        struct iovec iov = { .iov_base = packet, .iov_len = sizeof(packet) };
+        union {
+            struct cmsghdr align;
+            char data[CMSG_SPACE(sizeof(struct sock_extended_err) +
+                                 sizeof(struct sockaddr_storage))];
+        } control;
+        struct msghdr msg = {
+            .msg_name = &destination,
+            .msg_namelen = sizeof(destination),
+            .msg_iov = &iov,
+            .msg_iovlen = 1,
+            .msg_control = control.data,
+            .msg_controllen = sizeof(control.data)
+        };
+        ssize_t length = recvmsg(fd, &msg, MSG_ERRQUEUE);
 
-        memset(&msg, 0, sizeof(msg));
-        memset(&iov, 0, sizeof(iov));
-        iov.iov_base = packet;
-        iov.iov_len = sizeof(packet);
-        msg.msg_iov = &iov;
-        msg.msg_iovlen = 1;
-        msg.msg_name = (struct sockaddr*) &remote_addr;
-        msg.msg_namelen = sizeof(remote_addr);
-        msg.msg_control = control;
-        msg.msg_controllen = sizeof(control);
-        packet_length = recvmsg(socket, &msg, flag);
+        if (length < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return drained;
+        }
 
-        /*
-           Get the time immediately after reading the packet to
-           keep the timing as precise as we can.
-         */
+        drained = true;
         if (gettimeofday(&timestamp, NULL)) {
             error(EXIT_FAILURE, errno, "gettimeofday failure");
         }
+        handle_queued_error(net_state, &msg, family, protocol, packet, length,
+                            &timestamp);
+    }
+}
+#endif
 
-        if (packet_length == -1) {
-            /*
-               EAGAIN will be returned if there is no current packet
-               available.
-             */
-            if (errno == EAGAIN) {
+/*
+    Drain normal replies.  UDP payloads are not ICMP replies.  UDP hop
+    and destination responses are delivered separately on the error queue.
+*/
+static
+void receive_replies_from_recv_socket(
+    struct net_state_t *net_state, int fd, int family, int datagram_protocol)
+{
+    received_packet_func_t handle_received_packet = family == AF_INET ?
+        handle_received_ip4_packet : handle_received_ip6_packet;
+
+    if (fd < 0) {
+        return;
+    }
+
+    while (true) {
+        char packet[PACKET_BUFFER_SIZE];
+        struct sockaddr_storage remote_addr;
+        socklen_t addrlen = sizeof(remote_addr);
+        struct timeval timestamp;
+        ssize_t length;
+
+#ifdef HAVE_LINUX_ERRQUEUE_H
+        if (datagram_protocol) {
+            receive_error_queue(net_state, fd, family, datagram_protocol);
+        }
+#endif
+        length = recvfrom(fd, packet, sizeof(packet), 0,
+                          (struct sockaddr *)&remote_addr, &addrlen);
+        if (length < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK || datagram_protocol) {
                 return;
             }
-
-            /*
-               EINTER will be returned if we received a signal during
-               receive.
-             */
-            if (errno == EINTR) {
-                /* clear error */
-                int so_err;
-                socklen_t so_err_size = sizeof(so_err);
-                int err;
-
-                do {
-                  err = getsockopt(socket, SOL_SOCKET, SO_ERROR, &so_err, &so_err_size);
-                } while (err < 0 && errno == EINTR);
-                continue;
-            }
-
-            /* handle error received in error queue */
-            if (errno == EHOSTUNREACH) {
-                /* potential error caused by ttl, read inner icmp hdr from err queue */
-#ifdef HAVE_LINUX_ERRQUEUE_H
-                icmp_hostunreach_received = true;
-                flag |= MSG_ERRQUEUE;
-#endif
-                continue;
-            }
-
-            if (errno == ECONNREFUSED) {
-                /* udp packet reached dst, read inner udp hdr from err queue */
-#ifdef HAVE_LINUX_ERRQUEUE_H
-                icmp_connrefused_received = true;
-                flag |= MSG_ERRQUEUE;
-#endif
-                continue;
-            }
-
             error(EXIT_FAILURE, errno, "Failure receiving replies");
         }
 
-#ifdef HAVE_LINUX_ERRQUEUE_H
-        /* get src ip for packets read from err queue */
-        if (flag & MSG_ERRQUEUE) {
-            for (cm = CMSG_FIRSTHDR(&msg); cm; cm = CMSG_NXTHDR(&msg, cm)) {
-                if (cm->cmsg_level == SOL_IP) {
-                    if (cm->cmsg_type == IP_RECVERR) {
-                        ee = (struct sock_extended_err *) CMSG_DATA(cm);
-                    }
-                }
-                else if (cm->cmsg_level == SOL_IPV6) {
-                    if (cm->cmsg_type == IPV6_RECVERR) {
-                        ee = (struct sock_extended_err *) CMSG_DATA(cm);
-                    }
-                }
+        if (datagram_protocol != IPPROTO_UDP) {
+            if (gettimeofday(&timestamp, NULL)) {
+                error(EXIT_FAILURE, errno, "gettimeofday failure");
             }
-            if (ee) {
-                memcpy(&remote_addr, SO_EE_OFFENDER(ee), sizeof(remote_addr));
-            }
+            handle_received_packet(net_state, &remote_addr, packet, length,
+                                   &timestamp);
         }
-
-#ifdef SO_PROTOCOL
-        if (icmp_connrefused_received) {
-            /* using ICMP type ICMP_ECHOREPLY is not a bug, it is an
-               indication of successfully reaching dst host.
-             */
-            handle_error_queue_packet(net_state, &remote_addr, ICMP_ECHOREPLY, IPPROTO_UDP,
-                    packet, packet_length, &timestamp);
-        } else if (icmp_hostunreach_received) {
-            /* handle packet based on send socket protocol */
-            int proto;
-            socklen_t length = sizeof(proto);
-
-            if (getsockopt(socket, SOL_SOCKET, SO_PROTOCOL, &proto, &length) < 0) {
-                error(EXIT_FAILURE, errno, "getsockopt SO_PROTOCOL error");
-            }
-            handle_error_queue_packet(net_state, &remote_addr, ICMP_TIME_EXCEEDED, proto,
-                    packet, packet_length, &timestamp);
-        } else {
-#endif
-#endif
-            /* ICMP packets received from raw socket */
-            handle_received_packet(net_state, &remote_addr, packet,
-                                   packet_length, &timestamp);
-#ifdef HAVE_LINUX_ERRQUEUE_H
-#ifdef SO_PROTOCOL
-        }
-#endif
-#endif
     }
 }
 
@@ -922,40 +896,14 @@ void receive_replies(
     struct probe_t *probe;
     struct probe_t *probe_safe_iter;
 
-    if (net_state->platform.ip4_present) {
-        if (net_state->platform.ip4_socket_raw) {
-            receive_replies_from_recv_socket(net_state,
-                                             net_state->platform.
-                                             ip4_recv_socket,
-                                             handle_received_ip4_packet);
-        } else {
-            receive_replies_from_recv_socket(net_state,
-                                             net_state->platform.
-                                             ip4_txrx_icmp_socket,
-                                             handle_received_ip4_packet);
-            receive_replies_from_recv_socket(net_state,
-                                             net_state->platform.
-                                             ip4_txrx_udp_socket,
-                                             handle_received_ip4_packet);
-        }
-    }
+    struct reply_sockets_t replies = get_reply_sockets(net_state);
 
-    if (net_state->platform.ip6_present) {
-        if (net_state->platform.ip6_socket_raw) {
-            receive_replies_from_recv_socket(net_state,
-                                             net_state->platform.
-                                             ip6_recv_socket,
-                                             handle_received_ip6_packet);
-        } else {
-            receive_replies_from_recv_socket(net_state,
-                                             net_state->platform.
-                                             ip6_txrx_icmp_socket,
-                                             handle_received_ip6_packet);
-            receive_replies_from_recv_socket(net_state,
-                                             net_state->platform.
-                                             ip6_txrx_udp_socket,
-                                             handle_received_ip6_packet);
-        }
+    for (int i = 0; i < REPLY_SOCKET_COUNT; i++) {
+        const struct reply_socket_t *socket = &replies.sockets[i];
+
+        receive_replies_from_recv_socket(net_state, socket->fd,
+                                         socket->family,
+                                         socket->datagram_protocol);
     }
 
     LIST_FOREACH_SAFE(probe, &net_state->outstanding_probes,
@@ -963,6 +911,26 @@ void receive_replies(
 
         receive_replies_from_probe_socket(net_state, probe);
     }
+}
+
+/*  Add sockets that can report incoming replies.  */
+int gather_reply_sockets(const struct net_state_t *net_state, fd_set *read_set)
+{
+    struct reply_sockets_t replies = get_reply_sockets(net_state);
+    int nfds = 0;
+
+    for (int i = 0; i < REPLY_SOCKET_COUNT; i++) {
+        int fd = replies.sockets[i].fd;
+
+        if (fd >= 0) {
+            FD_SET(fd, read_set);
+            if (fd >= nfds) {
+                nfds = fd + 1;
+            }
+        }
+    }
+
+    return nfds;
 }
 
 /*

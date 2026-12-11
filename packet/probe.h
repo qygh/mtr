@@ -149,7 +149,8 @@ bool is_ip_version_supported(
 
 bool is_protocol_supported(
     struct net_state_t *net_state,
-    int protocol);
+    int protocol,
+    int ip_version);
 
 bool get_next_probe_timeout(
     const struct net_state_t *net_state,

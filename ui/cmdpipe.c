@@ -122,14 +122,21 @@ static
 int check_feature(
     struct mtr_ctl *ctl,
     struct packet_command_pipe_t *cmdpipe,
-    const char *feature)
+    const char *feature,
+    int ip_version)
 {
     char check_command[COMMAND_BUFFER_SIZE];
     struct command_t reply;
     char reply_buf[PACKET_REPLY_BUFFER_SIZE];
 
-    snprintf(check_command, COMMAND_BUFFER_SIZE,
-             "1 check-support feature %s\n", feature);
+    if (ip_version) {
+        snprintf(check_command, COMMAND_BUFFER_SIZE,
+                 "1 check-support feature %s ip-version %d\n",
+                 feature, ip_version);
+    } else {
+        snprintf(check_command, COMMAND_BUFFER_SIZE,
+                 "1 check-support feature %s\n", feature);
+    }
 
     if (send_synchronous_command(ctl, cmdpipe, check_command, &reply, reply_buf) ==
         -1) {
@@ -186,11 +193,11 @@ int check_packet_features(
 
     /*  Check the IP protocol version  */
     if (ctl->af == AF_INET6) {
-        if (check_feature(ctl, cmdpipe, COMMAND_ARG_IP6)) {
+        if (check_feature(ctl, cmdpipe, COMMAND_ARG_IP6, 0)) {
             return -1;
         }
     } else if (ctl->af == AF_INET) {
-        if (check_feature(ctl, cmdpipe, COMMAND_ARG_IP4)) {
+        if (check_feature(ctl, cmdpipe, COMMAND_ARG_IP4, 0)) {
             return -1;
         }
     } else {
@@ -204,13 +211,19 @@ int check_packet_features(
         errno = EINVAL;
         return -1;
     }
-    if (check_feature(ctl, cmdpipe, protocol)) {
+    int ip_version = ctl->af == AF_INET6 ? 6 : 4;
+    if (check_feature(ctl, cmdpipe, protocol, ip_version)) {
+        if (errno == ENOTSUP) {
+            error(EXIT_FAILURE, 0, "%s probes unavailable for IPv%d%s", protocol,
+                  ip_version, ctl->mtrtype == IPPROTO_ICMP ?
+                  "; try --udp if UDP probing is available" : "");
+        }
         return -1;
     }
 
 #ifdef SO_MARK
     if (ctl->mark) {
-        if (check_feature(ctl, cmdpipe, COMMAND_ARG_MARK)) {
+        if (check_feature(ctl, cmdpipe, COMMAND_ARG_MARK, 0)) {
             return -1;
         }
     }
@@ -348,7 +361,7 @@ int open_command_pipe(
            Check that we can communicate with the client.  If we failed to
            execute the mtr-packet binary, we will discover that here.
          */
-        if (check_feature(ctl, cmdpipe, COMMAND_NAME_SEND_PROBE)) {
+        if (check_feature(ctl, cmdpipe, COMMAND_NAME_SEND_PROBE, 0)) {
             fail_packet_startup(errno);
         }
 
@@ -824,7 +837,7 @@ void consume_reply_buffer(
      */
     while (true) {
         /*  If no newline is found, our reply isn't yet complete  */
-        end_of_reply = index(reply_start, '\n');
+        end_of_reply = strchr(reply_start, '\n');
         if (end_of_reply == NULL) {
             /*  No complete replies remaining  */
             break;

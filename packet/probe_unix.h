@@ -33,6 +33,10 @@ struct probe_platform_t {
     /*  The socket for the outgoing connection  (used by TCP probes)  */
     int socket;
 
+    /*  Match queued datagram errors to the transport used for this probe.  */
+    int datagram_protocol;
+    bool udp_fixed_dest_port;
+
     /*  The time at which the probe is considered lost  */
     struct timeval timeout_time;
 
@@ -62,9 +66,6 @@ struct net_state_platform_t {
 
     /*  Socket used to receive IPv4 ICMP replies  */
     int ip4_recv_socket;
-
-    /*  Socket used to probe byte order */
-    int ip4_tmp_icmp_socket;
 
     /*  Socket used to tx & rx non-raw IPv4 icmp packets */
     int ip4_txrx_icmp_socket;
@@ -118,6 +119,10 @@ void receive_probe(
     struct timeval *timestamp,
     int mpls_count,
     struct mpls_label_t *mpls);
+
+int gather_reply_sockets(
+    const struct net_state_t *net_state,
+    fd_set *read_set);
 
 int gather_probe_sockets(
     const struct net_state_t *net_state,

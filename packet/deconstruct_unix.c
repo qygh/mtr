@@ -177,23 +177,53 @@ void handle_inner_tcp_packet(
 
 void handle_error_queue_packet(
     struct net_state_t *net_state,
-    const struct sockaddr_storage *remote_addr,
+    const struct sockaddr_storage *destination,
+    const struct sockaddr_storage *offender,
     int icmp_result,
-    int proto,
-    char *packet,
-    int packet_length,
+    int protocol,
+    const void *payload,
+    size_t length,
     struct timeval *timestamp)
 {
-    if (proto == IPPROTO_UDP) {
-        handle_inner_udp_packet(net_state, remote_addr, ICMP_TIME_EXCEEDED, 0, NULL,
-                (struct UDPHeader *)packet, packet_length, timestamp, 0, NULL);
-    } else if (proto == IPPROTO_ICMP || proto == IPPROTO_ICMPV6) {
-        const struct ICMPHeader *icmp = (struct ICMPHeader *)packet;
-        find_and_receive_probe(net_state, remote_addr, timestamp,
-                               ICMP_TIME_EXCEEDED, IPPROTO_ICMP, icmp->id,
-                               icmp->sequence, 0, NULL);
+    struct probe_t *probe;
+    uint16_t sequence;
+    uint16_t id = 0;
+
+    if (protocol == IPPROTO_UDP) {
+        if (length >= sizeof(sequence)) {
+            memcpy(&sequence, payload, sizeof(sequence));
+        } else {
+            /*  Some routers quote the UDP header without any payload.  */
+            sequence = *sockaddr_port_offset(destination);
+        }
+    } else {
+        struct ICMPHeader icmp;
+
+        if (length < sizeof(icmp)) {
+            return;
+        }
+        memcpy(&icmp, payload, sizeof(icmp));
+        id = icmp.id;
+        sequence = icmp.sequence;
     }
 
+    probe = find_probe(net_state, protocol, id, sequence);
+    if (probe == NULL || probe->platform.datagram_protocol != protocol ||
+        probe->remote_addr.ss_family != destination->ss_family ||
+        memcmp(sockaddr_addr_offset(&probe->remote_addr),
+               sockaddr_addr_offset(destination),
+               sockaddr_addr_size(destination))) {
+        return;
+    }
+
+    if (protocol == IPPROTO_UDP &&
+        (*sockaddr_port_offset(&probe->remote_addr) !=
+         *sockaddr_port_offset(destination) ||
+         (probe->platform.udp_fixed_dest_port && length < sizeof(sequence)))) {
+        return;
+    }
+
+    receive_probe(net_state, probe, icmp_result, offender, timestamp, 0, NULL);
 }
 
 /*
@@ -628,10 +658,10 @@ void handle_received_ip6_packet(
     int packet_length,
     struct timeval *timestamp)
 {
-    const struct ICMPHeader *icmp;
+    if (packet_length < (int)sizeof(struct ICMPHeader)) {
+        return;
+    }
 
-    icmp = (struct ICMPHeader *) packet;
-
-    handle_received_icmp6_packet(net_state, remote_addr, icmp,
+    handle_received_icmp6_packet(net_state, remote_addr, packet,
                                  packet_length, timestamp);
 }

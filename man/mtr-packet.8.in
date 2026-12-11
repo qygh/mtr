@@ -227,6 +227,15 @@ The feature
 .B version
 can be checked to retrieve the version of
 .BR mtr-packet .
+.IP
+Protocol queries accept the optional
+.B ip-version
+argument with value
+.B 4
+or
+.BR 6 .
+When this argument is omitted, the query checks support on either
+address family.
 .SH REPLIES
 .TP
 .B reply

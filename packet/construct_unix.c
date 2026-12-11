@@ -204,6 +204,21 @@ int udp_checksum(void *pheader, void *udata, int psize, int dsize,
     return compute_checksum(csumpacket, totalsize);
 }
 
+/*  The kernel supplies the UDP header on a datagram socket.  */
+static
+void construct_udp_payload(
+    struct probe_t *probe, char *payload, const struct probe_param_t *param)
+{
+    uint16_t sequence = htons(probe->sequence);
+
+    *sockaddr_port_offset(&probe->local_addr) = htons(param->local_port);
+    *sockaddr_port_offset(&probe->remote_addr) =
+        param->dest_port ? htons(param->dest_port) : sequence;
+
+    /*  Fixed destination ports need the sequence from the returned payload.  */
+    memcpy(payload, &sequence, sizeof(sequence));
+}
+
 /*
     Construct a header for UDP probes, using the port number associated
     with the probe.
@@ -548,10 +563,12 @@ int compute_packet_size(
     if (param->protocol == IPPROTO_ICMP) {
         packet_size += sizeof(struct ICMPHeader);
     } else if (param->protocol == IPPROTO_UDP) {
-        packet_size += sizeof(struct UDPHeader);
-
-        /*  We may need to put the sequence number in the payload  */
-        packet_size += sizeof(int);
+        if (param->ip_version == 4 ? net_state->platform.ip4_socket_raw :
+                                     net_state->platform.ip6_socket_raw) {
+            packet_size += sizeof(struct UDPHeader) + sizeof(int);
+        } else {
+            packet_size += sizeof(uint16_t);
+        }
     } else {
         errno = EINVAL;
         return -1;
@@ -613,13 +630,13 @@ int construct_ip4_packet(
     } else if (param->protocol == IPPROTO_UDP) {
         if (net_state->platform.ip4_socket_raw) {
             send_socket = net_state->platform.udp4_send_socket;
+            if (construct_udp4_packet
+                (net_state, probe, packet_buffer, packet_size, param)) {
+                return -1;
+            }
         } else {
             send_socket = net_state->platform.ip4_txrx_udp_socket;
-        }
-
-        if (construct_udp4_packet
-            (net_state, probe, packet_buffer, packet_size, param)) {
-            return -1;
+            construct_udp_payload(probe, packet_buffer, param);
         }
     } else {
         errno = EINVAL;
@@ -766,13 +783,13 @@ int construct_ip6_packet(
     } else if (param->protocol == IPPROTO_UDP) {
         if (net_state->platform.ip6_socket_raw) {
             send_socket = net_state->platform.udp6_send_socket;
+            if (construct_udp6_packet
+                (net_state, probe, packet_buffer, packet_size, param)) {
+                return -1;
+            }
         } else {
             send_socket = net_state->platform.ip6_txrx_udp_socket;
-        }
-
-        if (construct_udp6_packet
-            (net_state, probe, packet_buffer, packet_size, param)) {
-            return -1;
+            construct_udp_payload(probe, packet_buffer, param);
         }
     } else {
         errno = EINVAL;
