@@ -2,6 +2,7 @@ EXTRA_DIST = \
 	BSDCOPYING \
 	SECURITY \
 	build-aux/mtr.bat \
+	docs/wsl1-native-helper.md \
 	packaging/termux/build.sh \
 	img/mtr_icon.xpm \
 	img/mtr.png

@@ -81,33 +81,9 @@ USING MTR ON WINDOWS
 For WSL2, install MTR through your Linux distribution. On Ubuntu, run
 `sudo apt-get install mtr`.
 
-For WSL1, check the distribution's version with `wsl.exe --list --verbose`.
-Run the following commands from the checkout in WSL to build and test the
-Linux frontend and helper.
-
-    ./bootstrap.sh
-    ./configure --without-gtk
-    make
-    MTR_PACKET="$PWD/mtr-packet" ./mtr -4 -n -r -c 3 example.com
-
-Try the command with `-u` if the Unix helper reports that ICMP is
-unavailable. Confirm that a trace to a known multi-hop destination shows
-intermediate hops before using the Unix helper for diagnostics.
-
-If the WSL1 Unix helper cannot report hops, build `mtr-packet.exe` from
-the same checkout in Cygwin using the build steps below. Some WSL1 builds
-accept the UDP error-queue socket option but reject reads from that queue,
-so the Unix helper can fail to open usable probe sockets. With the Cygwin
-runtime installed on Windows, copy the helper into the Cygwin installation's
-`bin` directory next to `cygwin1.dll`. Set `MTR_PACKET` to its WSL path
-when running the Linux frontend.
-
-    MTR_PACKET=/mnt/c/cygwin64/bin/mtr-packet.exe ./mtr -4 -n -r -c 3 example.com
-
-This helper uses Windows ICMP. Adjust the path to match your Cygwin
-installation. If it fails to start, check the path and confirm that
-Windows executables can run from the WSL shell.
-[WSL interoperability](https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux)
+The planned WSL1 release runs the Linux frontend with a native Windows
+IPv4 ICMP helper through WSL interop. The helper is specified in
+[Native Windows packet helper for WSL1](docs/wsl1-native-helper.md).
 
 USING MTR ON TERMUX
 ===
@@ -140,8 +116,8 @@ In the Cygwin shell, build from the checkout.
     ./configure --without-gtk
     make
 
-The WSL1 setup uses `mtr-packet.exe`. To build the existing Windows
-archive with the runtime DLLs, run `make dist-windows-bin`.
+Run `make dist-windows-bin` to package the Cygwin build with its runtime
+DLLs.
 
 WHERE CAN I GET THE LATEST VERSION OR MORE INFORMATION?
 ===
