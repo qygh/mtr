@@ -402,13 +402,10 @@ void construct_base_command(
     char *command,
     int buffer_size,
     int command_token,
-    ip_t * address,
-    ip_t * localaddress)
+    ip_t * address)
 {
     char ip_string[INET6_ADDRSTRLEN];
-    char local_ip_string[INET6_ADDRSTRLEN];
     const char *ip_type;
-    const char *local_ip_type;
     const char *protocol;
 
     /*  Convert the remote IP address to a string  */
@@ -418,19 +415,10 @@ void construct_base_command(
         error(EXIT_FAILURE, errno, "invalid remote IP address");
     }
 
-    if (inet_ntop(ctl->af, localaddress,
-                  local_ip_string, INET6_ADDRSTRLEN) == NULL) {
-
-        display_close(ctl);
-        error(EXIT_FAILURE, errno, "invalid local IP address");
-    }
-
     if (ctl->af == AF_INET6) {
         ip_type = COMMAND_ARG_IP6;
-        local_ip_type = COMMAND_ARG_LOCAL_IP6;
     } else {
         ip_type = COMMAND_ARG_IP4;
-        local_ip_type = COMMAND_ARG_LOCAL_IP4;
     }
 
     protocol = packet_protocol_name(ctl->mtrtype);
@@ -441,10 +429,9 @@ void construct_base_command(
     }
 
     if (snprintf(command, buffer_size,
-                 "%d " COMMAND_NAME_SEND_PROBE " %s %s %s %s "
+                 "%d " COMMAND_NAME_SEND_PROBE " %s %s "
                  COMMAND_ARG_PROTOCOL " %s",
-                 command_token, ip_type, ip_string, local_ip_type,
-                 local_ip_string, protocol) >= buffer_size) {
+                 command_token, ip_type, ip_string, protocol) >= buffer_size) {
         display_close(ctl);
         error(EXIT_FAILURE, 0, "mtr-packet command too long");
     }
@@ -501,9 +488,29 @@ void send_probe_command(
 {
     char command[COMMAND_BUFFER_SIZE];
     int timeout;
+    bool use_local_address = ctl->mtrtype != IPPROTO_ICMP ||
+        ctl->InterfaceAddress || ctl->InterfaceName;
+#ifdef SO_MARK
+    use_local_address = use_local_address || ctl->mark;
+#endif
 
     construct_base_command(ctl, command, COMMAND_BUFFER_SIZE, sequence,
-                           address, localaddress);
+                           address);
+
+    if (use_local_address) {
+        char local_ip_string[INET6_ADDRSTRLEN];
+        const char *local_ip_type = ctl->af == AF_INET6 ?
+            COMMAND_ARG_LOCAL_IP6 : COMMAND_ARG_LOCAL_IP4;
+
+        if (inet_ntop(ctl->af, localaddress, local_ip_string,
+                      sizeof(local_ip_string)) == NULL) {
+            display_close(ctl);
+            error(EXIT_FAILURE, errno, "invalid local IP address");
+        }
+        append_command_format(ctl, command, COMMAND_BUFFER_SIZE,
+                              local_ip_type, " %s %s", local_ip_type,
+                              local_ip_string);
+    }
 
     append_command_format(ctl, command, COMMAND_BUFFER_SIZE,
                           COMMAND_ARG_SIZE,

@@ -634,7 +634,7 @@ void send_probe(
     struct sockaddr_storage dest_sockaddr;
     struct sockaddr_storage src_sockaddr;
 
-    if (resolve_probe_addresses(net_state, param, &dest_sockaddr,
+    if (resolve_probe_addresses(param, &dest_sockaddr,
                 &src_sockaddr)) {
         printf("%d invalid-argument\n", param->command_token);
         return;

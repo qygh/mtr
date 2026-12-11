@@ -54,10 +54,10 @@ int send_packet(
     const struct probe_param_t *param,
     const char *packet,
     int packet_size,
-    const struct sockaddr_storage *sockaddr)
+    struct probe_t *probe)
 {
     const struct net_state_platform_t *platform = &net_state->platform;
-    struct sockaddr_storage dst = *sockaddr;
+    struct sockaddr_storage dst = probe->remote_addr;
     bool ipv4 = dst.ss_family == AF_INET;
     bool raw = ipv4 ? platform->ip4_socket_raw : platform->ip6_socket_raw;
     int fd;
@@ -88,12 +88,24 @@ int send_packet(
            error on sendto().  Retry once if there was an error to drain.
         */
         if (receive_error_queue(net_state, fd, dst.ss_family, param->protocol)) {
-            return sendto(fd, packet, packet_size, 0,
+            sent = sendto(fd, packet, packet_size, 0,
                           (struct sockaddr *)&dst, sockaddr_size(&dst));
+        } else {
+            errno = saved_errno;
         }
-        errno = saved_errno;
     }
 #endif
+
+    /* The kernel puts the ping socket's assigned port in the ICMP ID. */
+    if (sent >= 0 && !raw && param->protocol == IPPROTO_ICMP) {
+        struct sockaddr_storage local;
+        socklen_t length = sizeof(local);
+
+        if (getsockname(fd, (struct sockaddr *)&local, &length) < 0) {
+            return -1;
+        }
+        probe->icmp_id = *sockaddr_port_offset(&local);
+    }
     return sent;
 }
 
@@ -132,7 +144,7 @@ void check_length_order(
     param.is_probing_byte_order = true;
 
 
-    if (resolve_probe_addresses(net_state, &param, &p0.remote_addr,
+    if (resolve_probe_addresses(&param, &p0.remote_addr,
                 &p0.local_addr)) {
         fprintf(stderr, "Error decoding localhost address (%s/%s)\n",
                 probe_err, strerror (errno));
@@ -149,9 +161,7 @@ void check_length_order(
       error(EXIT_FAILURE, errno, "Unable to send to localhost");
     }
 
-    bytes_sent =
-        send_packet(net_state, &param, packet, packet_size,
-                    &p0.remote_addr);
+    bytes_sent = send_packet(net_state, &param, packet, packet_size, &p0);
     if (bytes_sent > 0) {
         return;
     }
@@ -166,9 +176,7 @@ void check_length_order(
         error(EXIT_FAILURE, errno, "Unable to send to localhost");
     }
 
-    bytes_sent =
-        send_packet(net_state, &param, packet, packet_size,
-                    &p0.remote_addr);
+    bytes_sent = send_packet(net_state, &param, packet, packet_size, &p0);
     if (bytes_sent < 0) {
         error(EXIT_FAILURE, errno, "Unable to send with swapped length");
     }
@@ -500,7 +508,7 @@ void report_packet_error(
         printf("%d no-route-network\n", command_token);
     } else if (errno == EHOSTUNREACH) {
         printf("%d no-route-host\n", command_token);
-    } else if (errno == EPERM) {
+    } else if (errno == EPERM || errno == EACCES) {
         printf("%d permission-denied\n", command_token);
     } else if (errno == EADDRINUSE) {
         printf("%d address-in-use\n", command_token);
@@ -541,7 +549,7 @@ void send_probe(
         return;
     }
 
-    if (resolve_probe_addresses(net_state, param, &probe->remote_addr,
+    if (resolve_probe_addresses(param, &probe->remote_addr,
                 &probe->local_addr)) {
         printf("%d invalid-argument\n", param->command_token);
         free_probe(net_state, probe);
@@ -600,8 +608,7 @@ void send_probe(
             net_state->platform.ip4_socket_raw :
             net_state->platform.ip6_socket_raw;
 
-        if (send_packet(net_state, param, packet, packet_size,
-                        &probe->remote_addr) < 0) {
+        if (send_packet(net_state, param, packet, packet_size, probe) < 0) {
             report_packet_error(param->command_token);
             free_probe(net_state, probe);
             return;

@@ -621,6 +621,8 @@ int construct_ip4_packet(
             send_socket = net_state->platform.icmp4_send_socket;
         } else {
             send_socket = net_state->platform.ip4_txrx_icmp_socket;
+            /* Let the kernel bind the ping socket for automatic sources. */
+            bind_send_socket = param->local_address != NULL;
         }
 
         if (construct_icmp4_packet
@@ -774,6 +776,7 @@ int construct_ip6_packet(
             send_socket = net_state->platform.icmp6_send_socket;
         } else {
             send_socket = net_state->platform.ip6_txrx_icmp_socket;
+            bind_send_socket = param->local_address != NULL;
         }
 
         if (construct_icmp6_packet

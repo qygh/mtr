@@ -23,6 +23,7 @@
 
 #include <netinet/in.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
@@ -100,6 +101,9 @@ struct probe_t {
        sockets for this probe.  (i.e. TCP or SCTP)
      */
     int sequence;
+
+    /*  Echo identifier, in network byte order.  */
+    uint16_t icmp_id;
 
     /*  Command token of the probe request  */
     int token;
@@ -181,7 +185,6 @@ int decode_address_string(
     struct sockaddr_storage *address);
 
 int resolve_probe_addresses(
-    struct net_state_t *net_state,
     const struct probe_param_t *param,
     struct sockaddr_storage *dest_sockaddr,
     struct sockaddr_storage *src_sockaddr);

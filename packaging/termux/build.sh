@@ -6,6 +6,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 ./bootstrap.sh
-./configure --prefix="$PREFIX" --without-gtk --without-ipinfo
+LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,-rpath,$PREFIX/lib" \
+    ./configure --prefix="$PREFIX" --without-gtk --without-ipinfo
 make "$@" mtr mtr-packet
 install -m 0755 mtr mtr-packet "$PREFIX/bin"

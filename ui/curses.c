@@ -44,6 +44,13 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
+#include "display.h"
+
+/* Request the wide-character declarations when building braille graphs. */
+#if defined(WITH_BRAILLE_DISPLAY) && !defined(NCURSES_WIDECHAR)
+#define NCURSES_WIDECHAR 1
+#endif
+
 /* On Cygwin, <ncurses.h> is the non-wide variant and lacks addwstr/add_wch.
    Include <ncursesw/ncurses.h> directly when the braille display is built. */
 #if defined(__CYGWIN__) && defined(WITH_BRAILLE_DISPLAY)
@@ -72,7 +79,6 @@
 #include "net.h"
 #include "dns.h"
 #include "asn.h"
-#include "display.h"
 #include "format.h"
 #include "utils.h"
 

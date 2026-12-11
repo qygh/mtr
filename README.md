@@ -97,6 +97,13 @@ the protocol, supported probes, and target tests.
 USING MTR ON TERMUX
 ===
 
+Install the `mtr-rootless` package matching `dpkg --print-architecture`
+in the standard Termux app. Packages are available for `aarch64` and
+`x86_64`. This example uses the `aarch64` package.
+
+    apt install ./mtr-rootless-aarch64.deb
+    mtr -4 -n -u -r -c 3 example.com
+
 The following commands install the native build dependencies, build MTR
 from this checkout in Termux, and run a UDP trace.
 
@@ -111,6 +118,19 @@ Use the default ICMP mode if the device provides ping sockets with hop
 replies. UDP mode uses Android's socket error queue to discover hops.
 To test IPv6 on a network with IPv6 routing, repeat with `-6`. Each
 protocol and address family depends on the device and its network.
+
+Run `sh test/termux-smoke.sh` from a regular Termux session to check
+unprivileged IPv4 and IPv6 UDP replies on loopback after installation.
+The test also checks ICMP loopback replies when the helper reports ping
+socket support. Pass an IPv4 destination and then an IPv6 destination to
+check that each UDP trace reports a first hop.
+
+To package an Android NDK build, configure for the Termux prefix
+`/data/data/com.termux/files/usr`, link against its ncurses library, and
+set the linker runpath with `-Wl,-rpath,/data/data/com.termux/files/usr/lib`.
+Then run the packaging script with the build directory and Termux architecture.
+
+    sh packaging/termux/package.sh BUILD_DIR aarch64 mtr-rootless-aarch64.deb
 
 BUILDING FOR WINDOWS (TRADITIONAL METHOD)
 ===
