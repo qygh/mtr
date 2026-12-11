@@ -31,11 +31,14 @@ enum {
     COMMAND_SIZE = 4096,
     MAX_PACKET_SIZE = 9000,
     MAX_PROBES = 10240,
-    IPV4_ICMP_HEADER_SIZE = 28
+    IPV4_ICMP_HEADER_SIZE = 28,
+    IPV6_ICMP_HEADER_SIZE = 48,
+    IPV6_REPLY_ADDRESS_OFFSET = sizeof(USHORT) + sizeof(ULONG)
 };
 
 struct helper {
-    HANDLE icmp;
+    HANDLE icmp4;
+    HANDLE icmp6;
     HANDLE stop;
     HANDLE input_thread;
     HANDLE output;
@@ -45,8 +48,8 @@ struct helper {
 };
 
 struct probe_params {
-    IPAddr source;
-    IPAddr destination;
+    SOCKADDR_INET source;
+    SOCKADDR_INET destination;
     long size;
     long timeout;
     long ttl;
@@ -60,6 +63,8 @@ struct probe {
     PTP_WAIT wait;
     int token;
     DWORD reply_size;
+    SOCKADDR_INET source;
+    SOCKADDR_INET destination;
     union {
         IP_OPTION_INFORMATION api;
         IP_OPTION_INFORMATION32 x64;
@@ -106,6 +111,8 @@ static void check_support(struct helper *helper, const struct command_t *command
     const char *feature = NULL;
     const char *ip_version = NULL;
     const char *supported = "no";
+    bool ipv4 = helper->icmp4 != INVALID_HANDLE_VALUE;
+    bool ipv6 = helper->icmp6 != INVALID_HANDLE_VALUE;
 
     for (int i = 0; i < command->argument_count; i++) {
         if (!strcmp(command->argument_name[i], "feature")) {
@@ -122,29 +129,32 @@ static void check_support(struct helper *helper, const struct command_t *command
     if (!strcmp(feature, "version")) {
         supported = MTR_WIN32_VERSION;
     } else if (!strcmp(feature, COMMAND_NAME_SEND_PROBE) ||
-               !strcmp(feature, COMMAND_ARG_IP4) ||
-               (!strcmp(feature, COMMAND_PROTOCOL_ICMP) &&
-                (!ip_version || !strcmp(ip_version, "4")))) {
+               (!strcmp(feature, COMMAND_ARG_IP4) && ipv4) ||
+               (!strcmp(feature, COMMAND_ARG_IP6) && ipv6)) {
+        supported = "ok";
+    } else if (!strcmp(feature, COMMAND_PROTOCOL_ICMP) &&
+               ((ipv4 && (!ip_version || !strcmp(ip_version, "4"))) ||
+                (ipv6 && (!ip_version || !strcmp(ip_version, "6"))))) {
         supported = "ok";
     }
     send_result(helper, command->token, "feature-support support %s", supported);
 }
 
-static bool read_ipv4(const char *value, IPAddr *address)
+static bool read_address(const char *value, ADDRESS_FAMILY family, SOCKADDR_INET *address)
 {
-    struct in_addr parsed;
+    void *bytes = family == AF_INET ?
+        (void *)&address->Ipv4.sin_addr : (void *)&address->Ipv6.sin6_addr;
 
-    if (InetPtonA(AF_INET, value, &parsed) != 1) {
+    if ((address->si_family && address->si_family != family) ||
+        InetPtonA(family, value, bytes) != 1) {
         return false;
     }
-    *address = parsed.s_addr;
+    address->si_family = family;
     return true;
 }
 
 static bool parse_probe(const struct command_t *command, struct probe_params *params)
 {
-    bool has_destination = false;
-
     for (int i = 0; i < command->argument_count; i++) {
         const char *name = command->argument_name[i];
         const char *value = command->argument_value[i];
@@ -152,12 +162,20 @@ static bool parse_probe(const struct command_t *command, struct probe_params *pa
         char *end;
 
         if (!strcmp(name, COMMAND_ARG_IP4)) {
-            if (!read_ipv4(value, &params->destination)) {
+            if (!read_address(value, AF_INET, &params->destination)) {
                 return false;
             }
-            has_destination = true;
+        } else if (!strcmp(name, COMMAND_ARG_IP6)) {
+            if (!read_address(value, AF_INET6, &params->destination) ||
+                IN6_IS_ADDR_LINKLOCAL(&params->destination.Ipv6.sin6_addr)) {
+                return false;
+            }
         } else if (!strcmp(name, COMMAND_ARG_LOCAL_IP4)) {
-            if (!read_ipv4(value, &params->source)) {
+            if (!read_address(value, AF_INET, &params->source)) {
+                return false;
+            }
+        } else if (!strcmp(name, COMMAND_ARG_LOCAL_IP6)) {
+            if (!read_address(value, AF_INET6, &params->source)) {
                 return false;
             }
         } else if (!strcmp(name, COMMAND_ARG_PROTOCOL)) {
@@ -183,7 +201,11 @@ static bool parse_probe(const struct command_t *command, struct probe_params *pa
             return false;
         }
     }
-    return has_destination;
+    if (!params->source.si_family) {
+        params->source.si_family = params->destination.si_family;
+    }
+    return params->destination.si_family &&
+        params->destination.si_family == params->source.si_family;
 }
 
 static const char *reply_type(DWORD status)
@@ -199,6 +221,7 @@ static const char *reply_type(DWORD status)
     case IP_DEST_HOST_UNREACHABLE:
     case IP_DEST_PROT_UNREACHABLE:
     case IP_DEST_PORT_UNREACHABLE:
+    case IP_DEST_UNREACHABLE:
     case IP_BAD_ROUTE:
     case ERROR_HOST_UNREACHABLE:
         return "no-route-host";
@@ -220,7 +243,8 @@ static void report_error(struct probe *probe, DWORD error)
     } else if (error == ERROR_INVALID_PARAMETER || error == IP_BAD_OPTION ||
                error == IP_BAD_DESTINATION) {
         type = "invalid-argument";
-    } else if (error == ERROR_INVALID_NETNAME || error == WSAEADDRNOTAVAIL) {
+    } else if (error == ERROR_INVALID_NETNAME || error == WSAEADDRNOTAVAIL ||
+               error == IP_DEST_SCOPE_MISMATCH) {
         type = "address-not-available";
     } else if (error == ERROR_NOT_ENOUGH_MEMORY || error == IP_NO_RESOURCES) {
         type = "probes-exhausted";
@@ -238,28 +262,76 @@ static void report_error(struct probe *probe, DWORD error)
 
 static void report_reply(struct probe *probe)
 {
-    const ICMP_ECHO_REPLY32 *reply = (const ICMP_ECHO_REPLY32 *)(probe + 1);
-    struct in_addr address;
-    char ip[INET_ADDRSTRLEN];
-    const char *type = reply_type(reply->Status);
+    ADDRESS_FAMILY family = probe->destination.si_family;
+    SOCKADDR_INET address;
+    const void *bytes;
+    const char *type, *ip_key;
+    char ip[INET6_ADDRSTRLEN];
+    DWORD status, rtt_ms;
+    bool has_address;
     unsigned long rtt;
 
-    if (!type || reply->Address == INADDR_ANY) {
-        report_error(probe, reply->Status);
+    if (family == AF_INET6) {
+        const ICMPV6_ECHO_REPLY *reply = (const ICMPV6_ECHO_REPLY *)(probe + 1);
+
+        /*
+           The Windows SDK packs IPV6_ADDRESS_EX. Some MinGW headers pad the
+           flowinfo field, but the IP Helper API always returns packed bytes.
+        */
+        memcpy(&address.Ipv6.sin6_addr,
+               (const unsigned char *)&reply->Address + IPV6_REPLY_ADDRESS_OFFSET,
+               sizeof(address.Ipv6.sin6_addr));
+        bytes = &address.Ipv6.sin6_addr;
+        has_address = !IN6_IS_ADDR_UNSPECIFIED(&address.Ipv6.sin6_addr);
+        ip_key = COMMAND_ARG_IP6;
+        status = reply->Status;
+        rtt_ms = reply->RoundTripTime;
+    } else {
+        const ICMP_ECHO_REPLY32 *reply = (const ICMP_ECHO_REPLY32 *)(probe + 1);
+
+        address.Ipv4.sin_addr.s_addr = reply->Address;
+        bytes = &address.Ipv4.sin_addr;
+        has_address = reply->Address != INADDR_ANY;
+        ip_key = COMMAND_ARG_IP4;
+        status = reply->Status;
+        rtt_ms = reply->RoundTripTime;
+    }
+    type = reply_type(status);
+    if (!type || !has_address) {
+        report_error(probe, status);
         return;
     }
 
-    address.s_addr = reply->Address;
-    if (!InetNtopA(AF_INET, &address, ip, sizeof(ip))) {
+    if (!InetNtopA(family, bytes, ip, sizeof(ip))) {
         report_error(probe, (DWORD)WSAGetLastError());
         return;
     }
 
     /*  The frontend stores the wire RTT in a signed int.  */
-    rtt = reply->RoundTripTime > INT_MAX / 1000 ?
-        INT_MAX : reply->RoundTripTime * 1000UL;
-    send_result(probe->helper, probe->token, "%s ip-4 %s round-trip-time %lu",
-                type, ip, rtt);
+    rtt = rtt_ms > INT_MAX / 1000 ? INT_MAX : rtt_ms * 1000UL;
+    send_result(probe->helper, probe->token, "%s %s %s round-trip-time %lu",
+                type, ip_key, ip, rtt);
+}
+
+static void report_completion(struct probe *probe, DWORD replies, DWORD error)
+{
+    if (replies) {
+        report_reply(probe);
+        return;
+    }
+
+    if (probe->destination.si_family == AF_INET6 && error != IP_SUCCESS &&
+        reply_type(error)) {
+        const ICMPV6_ECHO_REPLY *reply = (const ICMPV6_ECHO_REPLY *)(probe + 1);
+
+        /*  A completed ICMPv6 error can carry the router despite a zero count.  */
+        if (reply->Status == error) {
+            report_reply(probe);
+            return;
+        }
+    }
+
+    report_error(probe, error);
 }
 
 static void release_probe(struct probe *probe)
@@ -285,16 +357,16 @@ static VOID CALLBACK on_probe_complete(
     TP_WAIT_RESULT wait_result)
 {
     struct probe *probe = context;
+    DWORD replies;
 
     (void)instance;
     (void)wait;
     (void)wait_result;
     SetLastError(ERROR_SUCCESS);
-    if (IcmpParseReplies(probe + 1, probe->reply_size)) {
-        report_reply(probe);
-    } else {
-        report_error(probe, GetLastError());
-    }
+    replies = probe->destination.si_family == AF_INET6 ?
+        Icmp6ParseReplies(probe + 1, probe->reply_size) :
+        IcmpParseReplies(probe + 1, probe->reply_size);
+    report_completion(probe, replies, GetLastError());
     release_probe(probe);
 }
 
@@ -304,16 +376,30 @@ static void send_probe(struct helper *helper, const struct command_t *command)
     struct probe *probe;
     USHORT payload_size;
     DWORD reply_size, timeout, replies, error;
+    HANDLE icmp;
+    int header_size;
+    size_t reply_header_size;
     char *payload;
+    bool ipv6;
 
     if (!parse_probe(command, &params)) {
         send_result(helper, command->token, "invalid-argument");
         return;
     }
-    payload_size = params.size > IPV4_ICMP_HEADER_SIZE ?
-        (USHORT)(params.size - IPV4_ICMP_HEADER_SIZE) : 0;
-    reply_size = (DWORD)(sizeof(ICMP_ECHO_REPLY) + payload_size + 8 +
-                         sizeof(IO_STATUS_BLOCK));
+    ipv6 = params.destination.si_family == AF_INET6;
+    icmp = ipv6 ? helper->icmp6 : helper->icmp4;
+    if (icmp == INVALID_HANDLE_VALUE) {
+        send_result(helper, command->token, "invalid-argument reason ip-version-not-supported");
+        return;
+    }
+    header_size = ipv6 ? IPV6_ICMP_HEADER_SIZE : IPV4_ICMP_HEADER_SIZE;
+    payload_size = params.size > header_size ? (USHORT)(params.size - header_size) : 0;
+    reply_header_size = ipv6 ? sizeof(ICMPV6_ECHO_REPLY) : sizeof(ICMP_ECHO_REPLY);
+    reply_size = (DWORD)(reply_header_size + payload_size + 8 + sizeof(IO_STATUS_BLOCK));
+    if (ipv6) {
+        /*  ICMPv6 errors can quote the original IPv6 and echo headers.  */
+        reply_size += IPV6_ICMP_HEADER_SIZE;
+    }
     probe = calloc(1, sizeof(*probe) + reply_size + payload_size);
     AcquireSRWLockExclusive(&helper->lock);
     if (!probe || helper->outstanding >= MAX_PROBES) {
@@ -328,6 +414,8 @@ static void send_probe(struct helper *helper, const struct command_t *command)
     probe->helper = helper;
     probe->token = command->token;
     probe->reply_size = reply_size;
+    probe->source = params.source;
+    probe->destination = params.destination;
     probe->options.x64.Ttl = (UCHAR)params.ttl;
     probe->options.x64.Tos = (UCHAR)params.tos;
     payload = (char *)(probe + 1) + reply_size;
@@ -348,13 +436,19 @@ static void send_probe(struct helper *helper, const struct command_t *command)
     }
 
     SetLastError(ERROR_SUCCESS);
-    if (params.source == INADDR_ANY) {
-        replies = IcmpSendEcho2(helper->icmp, probe->event, NULL, NULL,
-                                params.destination, payload, payload_size,
+    if (ipv6) {
+        replies = Icmp6SendEcho2(icmp, probe->event, NULL, NULL,
+                                 &probe->source.Ipv6, &probe->destination.Ipv6,
+                                 payload, payload_size, &probe->options.api,
+                                 probe + 1, reply_size, timeout);
+    } else if (probe->source.Ipv4.sin_addr.s_addr == INADDR_ANY) {
+        replies = IcmpSendEcho2(icmp, probe->event, NULL, NULL,
+                                probe->destination.Ipv4.sin_addr.s_addr, payload, payload_size,
                                 &probe->options.api, probe + 1, reply_size, timeout);
     } else {
-        replies = IcmpSendEcho2Ex(helper->icmp, probe->event, NULL, NULL,
-                                  params.source, params.destination, payload,
+        replies = IcmpSendEcho2Ex(icmp, probe->event, NULL, NULL,
+                                  probe->source.Ipv4.sin_addr.s_addr,
+                                  probe->destination.Ipv4.sin_addr.s_addr, payload,
                                   payload_size, &probe->options.api, probe + 1,
                                   reply_size, timeout);
     }
@@ -364,11 +458,7 @@ static void send_probe(struct helper *helper, const struct command_t *command)
         SetThreadpoolWait(probe->wait, probe->event, NULL);
         return;
     }
-    if (replies) {
-        report_reply(probe);
-    } else {
-        report_error(probe, error);
-    }
+    report_completion(probe, replies, error);
     release_probe(probe);
 }
 
@@ -478,8 +568,9 @@ int main(void)
         return result;
     }
 
-    helper.icmp = IcmpCreateFile();
-    if (helper.icmp == INVALID_HANDLE_VALUE) {
+    helper.icmp4 = IcmpCreateFile();
+    helper.icmp6 = Icmp6CreateFile();
+    if (helper.icmp4 == INVALID_HANDLE_VALUE && helper.icmp6 == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "mtr-packet-win32: cannot open ICMP (Windows error %lu)\n",
                 (unsigned long)GetLastError());
         WSACleanup();
@@ -507,7 +598,12 @@ int main(void)
     if (helper.stop) {
         CloseHandle(helper.stop);
     }
-    IcmpCloseHandle(helper.icmp);
+    if (helper.icmp4 != INVALID_HANDLE_VALUE) {
+        IcmpCloseHandle(helper.icmp4);
+    }
+    if (helper.icmp6 != INVALID_HANDLE_VALUE) {
+        IcmpCloseHandle(helper.icmp6);
+    }
     WSACleanup();
     return result;
 }
