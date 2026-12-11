@@ -262,16 +262,34 @@ int open_error_queue_socket(int family, int protocol)
     int level = family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
     int option = family == AF_INET ? IP_RECVERR : IPV6_RECVERR;
     int enable = 1;
+    int saved_errno;
 
-    if (fd >= 0 &&
-        setsockopt(fd, level, option, &enable, sizeof(enable)) < 0) {
-        int saved_errno = errno;
-        close(fd);
-        errno = saved_errno;
+    if (fd < 0) {
         return -1;
     }
 
-    return fd;
+    if (setsockopt(fd, level, option, &enable, sizeof(enable)) == 0) {
+        char byte;
+        struct iovec iov = { .iov_base = &byte, .iov_len = sizeof(byte) };
+        struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1 };
+        ssize_t length;
+
+        /*
+           A kernel can accept the socket option but reject MSG_ERRQUEUE.
+           An empty, readable queue should return EAGAIN.
+        */
+        do {
+            length = recvmsg(fd, &msg, MSG_ERRQUEUE | MSG_DONTWAIT);
+        } while (length < 0 && errno == EINTR);
+        if (length >= 0 || errno == EAGAIN || errno == EWOULDBLOCK) {
+            return fd;
+        }
+    }
+
+    saved_errno = errno;
+    close(fd);
+    errno = saved_errno;
+    return -1;
 }
 #endif
 

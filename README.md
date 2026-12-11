@@ -95,7 +95,9 @@ unavailable. Confirm that a trace to a known multi-hop destination shows
 intermediate hops before using the Unix helper for diagnostics.
 
 If the WSL1 Unix helper cannot report hops, build `mtr-packet.exe` from
-the same checkout in Cygwin using the build steps below. With the Cygwin
+the same checkout in Cygwin using the build steps below. Some WSL1 builds
+accept the UDP error-queue socket option but reject reads from that queue,
+so the Unix helper can fail to open usable probe sockets. With the Cygwin
 runtime installed on Windows, copy the helper into the Cygwin installation's
 `bin` directory next to `cygwin1.dll`. Set `MTR_PACKET` to its WSL path
 when running the Linux frontend.

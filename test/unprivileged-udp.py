@@ -53,6 +53,17 @@ class TestUnprivilegedUdp(unittest.TestCase):
             '4 invalid-argument reason protocol-not-supported',
         ])
 
+    def test_error_queue_must_be_readable(self):
+        result = subprocess.run(
+            ['./mtr-packet'],
+            input='1 check-support feature udp ip-version 4\n',
+            capture_output=True, text=True, timeout=10,
+            env={**self.env, 'MTR_TEST_REJECT_ERRQUEUE': '1'},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('Failure to open IPv4 sockets', result.stderr)
+
     def test_hop_and_destination(self):
         port = self.closed_port(socket.AF_INET, '127.0.0.1')
         command = f'1 send-probe ip-4 127.0.0.1 protocol udp port {port}'

@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <netinet/ip_icmp.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <time.h>
 
@@ -31,10 +32,16 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
 {
     ssize_t (*system_recvmsg)(int, struct msghdr *, int) =
         dlsym(RTLD_NEXT, "recvmsg");
-    ssize_t length = system_recvmsg(fd, msg, flags);
+    ssize_t length;
     int ttl;
     socklen_t ttl_len = sizeof(ttl);
 
+    if ((flags & MSG_ERRQUEUE) && getenv("MTR_TEST_REJECT_ERRQUEUE")) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    length = system_recvmsg(fd, msg, flags);
     if (length < 0 || !(flags & MSG_ERRQUEUE) ||
         getsockopt(fd, IPPROTO_IP, IP_TTL, &ttl, &ttl_len) < 0) {
         return length;
