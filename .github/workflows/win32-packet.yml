@@ -1,0 +1,39 @@
+name: Native Windows packet helper
+on: [push, pull_request]
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Read MTR version
+        shell: bash
+        run: echo "MTR_VERSION=$(./build-aux/git-version-gen .tarball-version)" >> "$GITHUB_ENV"
+      - name: Build the x64 helper
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_DIR=%%i"
+          call "%VS_DIR%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          call packaging\win32\build.cmd "%MTR_VERSION%" build-win32 || exit /b 1
+          dumpbin /dependents build-win32\mtr-packet-win32.exe > build-win32\imports.txt
+      - name: Check the helper imports only Windows system DLLs
+        shell: pwsh
+        run: |
+          $allowed = 'KERNEL32.dll', 'IPHLPAPI.dll', 'WS2_32.dll', 'ADVAPI32.dll'
+          $imports = [regex]::Matches((Get-Content build-win32/imports.txt -Raw), '(?im)^ +([\w.-]+\.dll)\s*$') |
+            ForEach-Object { $_.Groups[1].Value }
+          if (!$imports -or ($imports | Where-Object { $_ -notin $allowed })) {
+            throw "Unexpected import table: $imports"
+          }
+      - name: Exercise the helper over redirected pipes
+        run: python test/win32-packet.py build-win32/mtr-packet-win32.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mtr-packet-win32-x64
+          path: |
+            build-win32/mtr-packet-win32.exe
+            COPYING
+            BSDCOPYING

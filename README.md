@@ -81,9 +81,17 @@ USING MTR ON WINDOWS
 For WSL2, install MTR through your Linux distribution. On Ubuntu, run
 `sudo apt-get install mtr`.
 
-The planned WSL1 release runs the Linux frontend with a native Windows
-IPv4 ICMP helper through WSL interop. The helper is specified in
-[Native Windows packet helper for WSL1](docs/wsl1-native-helper.md).
+WSL1 can run the Linux frontend with the native Windows IPv4 ICMP helper
+through Windows interop. Extract the x64 helper to a Windows directory
+and point `MTR_PACKET` at its WSL path.
+
+    MTR_PACKET="/mnt/c/Tools/MTR/mtr-packet-win32.exe" ./mtr -4 -n -r -c 3 1.1.1.1
+
+To build the helper from source, open an x64 Native Tools Command Prompt
+for Visual Studio with the Windows SDK installed and run
+`packaging\win32\build.cmd VERSION build-win32`. Use the same MTR version
+as the Linux frontend. The [WSL1 spec](docs/wsl1-native-helper.md) describes
+the protocol, supported probes, and target tests.
 
 USING MTR ON TERMUX
 ===

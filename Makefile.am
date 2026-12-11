@@ -4,6 +4,8 @@ EXTRA_DIST = \
 	build-aux/mtr.bat \
 	docs/wsl1-native-helper.md \
 	packaging/termux/build.sh \
+	packaging/win32/build.cmd \
+	packet/packet_win32.c \
 	img/mtr_icon.xpm \
 	img/mtr.png
 
@@ -28,6 +30,7 @@ TEST_FILES = \
 	test/probe.py \
 	test/unprivileged-udp.c \
 	test/unprivileged-udp.py \
+	test/win32-packet.py \
 	test/lint.sh
 EXTRA_DIST += $(TEST_FILES)
 
