@@ -2,6 +2,8 @@ EXTRA_DIST = \
 	BSDCOPYING \
 	SECURITY \
 	build-aux/mtr.bat \
+	docs/portability.md \
+	docs/termux-rootless.md \
 	docs/wsl1-native-helper.md \
 	packaging/termux/build.sh \
 	packaging/termux/package.sh \

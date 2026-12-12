@@ -6,10 +6,11 @@ Run the Linux MTR frontend in WSL1 under an ordinary user account with
 Windows interop enabled. It must display real hop addresses, destination
 arrival, RTT, and loss in its terminal and report modes.
 
-On the tested WSL1 host, the Unix UDP socket accepted `IP_RECVERR` but
-`recvmsg(MSG_ERRQUEUE)` returned `EINVAL`. Windows `tracert.exe` reached
-the same destination. Use the Windows IP Helper API to probe from Windows
-while the Linux frontend handles the UI and statistics.
+WSL1 can accept `IP_RECVERR` while rejecting `recvmsg(MSG_ERRQUEUE)`, so
+an accepted socket option alone does not establish that Linux can receive
+hop replies. Use the Windows IP Helper API to probe from Windows while
+the Linux frontend handles the UI and statistics. The helper needs only
+Windows system libraries and runs without Cygwin.
 
 The helper targets x64 Windows 11 with WSL1 and supports ICMP tracing over
 IPv4 and IPv6. IPv6 traces cover loopback and routed destinations. Link-local
@@ -26,9 +27,6 @@ currently omit. Reply addresses from link-local routers appear in hop results.
 - Run the executable from a Windows-visible path using the existing
   `MTR_PACKET` override. Use the same `mtr` binary and handler for packet
   results. Keep Win32 build and probe code confined to the helper.
-
-      MTR_PACKET="/mnt/c/Tools/MTR/mtr-packet-win32.exe" ./mtr -4 -n -r -c 3 1.1.1.1
-      MTR_PACKET="/mnt/c/Tools/MTR/mtr-packet-win32.exe" ./mtr -6 -n -r -c 3 2606:4700:4700::1111
 
 - Reuse `packet/cmdparse.c` and its protocol constants. Continue to accept
   tokenized `check-support` and `send-probe` commands. Advertise each
@@ -73,6 +71,47 @@ currently omit. Reply addresses from link-local routers appear in hop results.
   A closed output pipe ends the session, with a bounded cleanup period
   based on the remaining probe timeouts.
 
+## Build and run
+
+Check that the Linux distribution is using version `1` in the output of
+`wsl.exe --list --verbose`. Use the same source revision for the Linux
+frontend and the Windows helper.
+
+In WSL, install the Linux build prerequisites listed in the
+[portability guide](portability.md#linux-regression-commands). Build the
+frontend from the root of the checkout and print its version for the helper
+build:
+
+```sh
+./bootstrap.sh
+./configure --without-gtk --without-jansson
+make -j2 mtr
+./build-aux/git-version-gen .tarball-version
+```
+
+The Linux executable is `./mtr` in the build directory. On Windows, open
+an x64 Native Tools Command Prompt for Visual Studio with the Windows SDK
+installed, enter the Windows checkout, and run the following command with
+`VERSION` replaced by the printed version:
+
+```bat
+packaging\win32\build.cmd VERSION build-win32
+```
+
+The output is `build-win32\mtr-packet-win32.exe`. The native helper workflow
+also uploads the executable and license files as `mtr-packet-win32-x64`
+for its revision. Build the Linux frontend in WSL.
+[Windows helper workflow](https://github.com/qygh/mtr/actions/workflows/win32-packet.yml)
+
+Enable WSL interoperability and put the helper at a Windows-visible path.
+From the WSL build directory, run the loopback checks as an ordinary user:
+
+```sh
+export MTR_PACKET=/mnt/c/Tools/MTR/mtr-packet-win32.exe
+./mtr -4 -n -r -c 3 127.0.0.1
+./mtr -6 -n -r -c 3 ::1
+```
+
 ## Acceptance
 
 - Build the x64 executable on Windows CI and inspect its DLL imports
@@ -84,7 +123,16 @@ currently omit. Reply addresses from link-local routers appear in hop results.
 - On a Windows 11 host confirmed as WSL1 using `wsl.exe --list --verbose`,
   run as a standard user on a system without Cygwin installed. Verify
   loopback and multi-hop tracing in both families from the Linux frontend.
-  Compare the routed results with `tracert.exe -4 -d` and
-  `tracert.exe -6 -d`. Verify visible RTT and loss, a silent probe,
-  and cleanup after quitting the terminal UI.
+  With `target4` and `target6` set to controlled routed destinations and
+  `MTR_PACKET` exported as above, compare the reports with Windows traceroute:
+
+  ```sh
+  ./mtr -4 -n -r -c 3 "$target4"
+  ./mtr -6 -n -r -c 3 "$target6"
+  tracert.exe -4 -d "$target4"
+  tracert.exe -6 -d "$target6"
+  ```
+
+  Verify visible RTT and loss, a silent probe, and cleanup after quitting the
+  terminal UI. Record test outcomes without copying private addresses or logs.
   [WSL interop](https://learn.microsoft.com/en-us/windows/wsl/filesystems#run-windows-tools-from-linux)

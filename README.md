@@ -18,6 +18,10 @@ point.
 mtr is distributed under the GNU General Public License version 2.
 See the COPYING file for details.
 
+This fork's `wsl1-termux` branch adds support for WSL1 and unrooted Termux.
+See the [portability project status](docs/portability.md) for supported modes,
+validation results, and instructions for continuing development.
+
 INSTALLING
 ===
 
@@ -81,56 +85,31 @@ USING MTR ON WINDOWS
 For WSL2, install MTR through your Linux distribution. On Ubuntu, run
 `sudo apt-get install mtr`.
 
-WSL1 can run the Linux frontend with the native Windows IPv4 and IPv6 ICMP helper
-through Windows interop. Extract the x64 helper to a Windows directory
-and point `MTR_PACKET` at its WSL path.
+WSL1 can run the Linux frontend with the native Windows IPv4 and IPv6 ICMP
+helper through Windows interop. Build `mtr` in WSL from this branch. Place the
+x64 `mtr-packet-win32.exe` from the same revision in a Windows directory and
+point `MTR_PACKET` at its WSL path. This setup requires no Cygwin installation.
 
-    MTR_PACKET="/mnt/c/Tools/MTR/mtr-packet-win32.exe" ./mtr -4 -n -r -c 3 1.1.1.1
-    MTR_PACKET="/mnt/c/Tools/MTR/mtr-packet-win32.exe" ./mtr -6 -n -r -c 3 2606:4700:4700::1111
+    export MTR_PACKET=/mnt/c/Tools/MTR/mtr-packet-win32.exe
+    ./mtr -4 -n -r -c 3 127.0.0.1
+    ./mtr -6 -n -r -c 3 ::1
 
-To build the helper from source, open an x64 Native Tools Command Prompt
-for Visual Studio with the Windows SDK installed and run
-`packaging\win32\build.cmd VERSION build-win32`. Use the same MTR version
-as the Linux frontend. The [WSL1 spec](docs/wsl1-native-helper.md) describes
-the protocol, supported probes, and target tests.
+The [WSL1 specification](docs/wsl1-native-helper.md) covers building both
+executables, supported probes, and testing routed destinations.
 
 USING MTR ON TERMUX
 ===
 
-Install the `mtr-rootless` package matching `dpkg --print-architecture`
-in the standard Termux app. Packages are available for `aarch64` and
-`x86_64`. This example uses the `aarch64` package.
+Use a local `mtr-rootless` build for the architecture reported by
+`dpkg --print-architecture` in the standard Termux app. The package builder
+supports `aarch64` and `x86_64`.
 
-    apt install ./mtr-rootless-aarch64.deb
+    apt install "./mtr-rootless-$(dpkg --print-architecture).deb"
     mtr -4 -n -u -r -c 3 example.com
 
-The following commands install the native build dependencies, build MTR
-from this checkout in Termux, and run a UDP trace.
-
-    pkg install clang make autoconf automake pkg-config ncurses
-    sh packaging/termux/build.sh -j2
-    mtr -4 -n -u -r -c 3 example.com
-
-The script builds the terminal tools and installs them under `$PREFIX/bin`
-with ordinary executable permissions. It disables ASN/IP information
-lookups to avoid the separate hash-table compatibility library.
-Use the default ICMP mode if the device provides ping sockets with hop
-replies. UDP mode uses Android's socket error queue to discover hops.
-To test IPv6 on a network with IPv6 routing, repeat with `-6`. Each
-protocol and address family depends on the device and its network.
-
-Run `sh test/termux-smoke.sh` from a regular Termux session to check
-unprivileged IPv4 and IPv6 UDP replies on loopback after installation.
-The test also checks ICMP loopback replies when the helper reports ping
-socket support. Pass an IPv4 destination and then an IPv6 destination to
-check that each UDP trace reports a first hop.
-
-To package an Android NDK build, configure for the Termux prefix
-`/data/data/com.termux/files/usr`, link against its ncurses library, and
-set the linker runpath with `-Wl,-rpath,/data/data/com.termux/files/usr/lib`.
-Then run the packaging script with the build directory and Termux architecture.
-
-    sh packaging/termux/package.sh BUILD_DIR aarch64 mtr-rootless-aarch64.deb
+The [Termux specification](docs/termux-rootless.md) covers building inside
+the app or cross-building a package with the Android NDK. It also gives
+commands for checking IPv4 and IPv6 in both ICMP and UDP modes.
 
 BUILDING FOR WINDOWS (TRADITIONAL METHOD)
 ===
@@ -151,21 +130,10 @@ DLLs.
 WHERE CAN I GET THE LATEST VERSION OR MORE INFORMATION?
 ===
 
-mtr is now hosted on github.
-https://github.com/traviscross/mtr
+The WSL1 and Termux work is on the `wsl1-termux` branch of
+[qygh/mtr](https://github.com/qygh/mtr/tree/wsl1-termux). See the
+[fork's contribution instructions](docs/portability.md) before proposing
+changes.
 
-See the mtr web page at http://www.BitWizard.nl/mtr/
-
-Bug reports and feature requests should be submitted to the Github bug tracking system.
-
-Patches can be submitted by cloning the Github repository and issuing
-a pull request, or by email to me. Please use unified diffs. Usually
-the diff is sort of messy, so please check that the diff is clean and
-doesn't contain too much of your local stuff (for example, I don't
-want/need the "configure" script that /your/ automake made for you).
-
-(There used to be a mailinglist, but all it got was spam. So
-when the server was upgraded, the mailing list died.)
-
-
-REW
+For upstream MTR, see the [upstream repository](https://github.com/traviscross/mtr)
+and the [MTR website](http://www.BitWizard.nl/mtr/).
