@@ -1,5 +1,35 @@
 # Rootless Termux specification
 
+## Install from the release
+
+Open a regular session in the standard Termux app. Run `dpkg --print-architecture` to identify your package. Use `mtr-rootless-aarch64.deb` for ARM64 or `mtr-rootless-x86_64.deb` for x86-64. [GitHub release downloads](https://github.com/qygh/mtr/releases/tag/v0.96-rootless.1)
+
+Run the following commands in Termux. If `curl` is missing, install it with `pkg install curl` first.
+
+```sh
+mkdir -p "$HOME/mtr-release"
+cd "$HOME/mtr-release"
+release=https://github.com/qygh/mtr/releases/download/v0.96-rootless.1
+package="mtr-rootless-$(dpkg --print-architecture).deb"
+
+curl -fLO "$release/$package" &&
+curl -fLO "$release/SHA256SUMS" &&
+sha256sum --check --ignore-missing SHA256SUMS &&
+apt install "./$package"
+```
+
+`apt` installs the ncurses dependency. If the package manager reports a conflict with Termux's standard `mtr` package, remove it with `apt remove mtr` and repeat the installation. Both packages install the same commands.
+
+Check that the installed frontend runs and can reach both loopback addresses with UDP probes:
+
+```sh
+mtr --version
+mtr -4 -n -u -r -c 3 127.0.0.1
+mtr -6 -n -u -r -c 3 ::1
+```
+
+To try ICMP, repeat the commands without `-u`. ICMP requires a usable ping socket for the selected address family.
+
 ## Scope and socket behavior
 
 Build the terminal frontend and the shared Unix `mtr-packet` helper for the standard `com.termux` app on `aarch64` and `x86_64`. The supported probe modes are IPv4 and IPv6 ICMP and UDP. A supported mode must show real hop addresses and RTT, identify destination arrival, and report a timeout when a probe gets no response. Use ordinary executable permissions. Running MTR must require no root, setuid, or Linux capabilities.
@@ -9,13 +39,7 @@ Build the terminal frontend and the shared Unix `mtr-packet` helper for the stan
 - For UDP, associate queued ICMP errors with the original probe. Use the ICMP sender for the displayed hop. TTL or hop-limit expiry indicates an intermediate hop. A port-unreachable reply from the destination indicates arrival. Ordinary UDP payloads do not count as hop replies.
 - Keep socket handling in the Unix helper and use runtime capability checks for kernel differences. Termux's prefix and ncurses linkage belong in the build and packaging steps. The packaged build disables GTK, ASN/IP information, and JSON output.
 
-## Install or build in the app
-
-Use `dpkg --print-architecture` to choose a local `mtr-rootless` package. The package conflicts with Termux's `mtr` because both install the same commands. With the matching package already downloaded, install it from a regular Termux session:
-
-```sh
-apt install "./mtr-rootless-$(dpkg --print-architecture).deb"
-```
+## Build in the app
 
 To build from the checkout in Termux instead, run:
 

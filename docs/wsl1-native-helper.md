@@ -1,5 +1,66 @@
 # Native Windows packet helper for WSL1
 
+## Install from the release
+
+Use an x64 Windows host with Windows interop enabled. Check that your
+Linux distribution shows `VERSION` **1** in `wsl.exe --list --verbose`.
+The release ships a prebuilt Windows packet helper. The Linux `mtr`
+frontend still needs to be built from the prepared source tarball, which
+includes `configure`. [GitHub release downloads](https://github.com/qygh/mtr/releases/tag/v0.96-rootless.1)
+
+In WSL1, install the Linux build tools and download the three release files.
+The package names below are for Ubuntu and Debian.
+
+```sh
+sudo apt update
+sudo apt install build-essential pkg-config libncurses-dev curl unzip
+
+mkdir -p "$HOME/mtr-release"
+cd "$HOME/mtr-release"
+release=https://github.com/qygh/mtr/releases/download/v0.96-rootless.1
+curl -fLO "$release/mtr-packet-win32-x64.zip" &&
+curl -fLO "$release/mtr-0.96-rootless.1.tar.gz" &&
+curl -fLO "$release/SHA256SUMS" &&
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+After both checksums pass, extract the helper to a folder on the Windows
+filesystem. Replace `WINDOWS_USER` with your actual Windows username, or
+set `helper_dir` to another Windows folder you can write to.
+
+```sh
+helper_dir='/mnt/c/Users/WINDOWS_USER/mtr-rootless'
+mkdir -p "$helper_dir"
+unzip mtr-packet-win32-x64.zip -d "$helper_dir"
+
+tar -xzf mtr-0.96-rootless.1.tar.gz
+cd mtr-0.96
+./configure --without-gtk --without-jansson && make -j2 mtr
+```
+
+The Linux executable is `./mtr`. From the same WSL shell, point it at the
+helper and run both checks as an ordinary user:
+
+```sh
+export MTR_PACKET="$helper_dir/mtr-packet-win32.exe"
+./mtr -4 -n -r -c 3 127.0.0.1
+./mtr -6 -n -r -c 3 ::1
+```
+
+Each report should show the loopback destination. Set `MTR_PACKET` in each
+new WSL shell or add an `export MTR_PACKET=...` line with the helper's
+full path to your shell's startup file. Use ICMP mode, the default for MTR.
+
+To run MTR from outside the build directory, install the frontend in your
+user account:
+
+```sh
+install -D -m 0755 ./mtr "$HOME/.local/bin/mtr"
+```
+
+Run `"$HOME/.local/bin/mtr"` with `MTR_PACKET` set. If `$HOME/.local/bin`
+is on your `PATH`, you can use `mtr` directly.
+
 ## Goal and release scope
 
 Run the Linux MTR frontend in WSL1 under an ordinary user account with

@@ -1,6 +1,8 @@
 # MTR portability project
 
-This fork supports route tracing as an ordinary user on WSL1 and in the standard Termux app. Start a new checkout on the `wsl1-termux` branch of `qygh/mtr`.
+This fork supports route tracing as an ordinary user on WSL1 and in the standard Termux app. The release provides a prebuilt Windows packet helper for WSL1 and complete Termux packages. [WSL1 release setup](wsl1-native-helper.md#install-from-the-release) · [Termux release installation](termux-rootless.md#install-from-the-release)
+
+For development, start a new checkout on the `wsl1-termux` branch of `qygh/mtr`.
 
 ```sh
 git clone --branch wsl1-termux https://github.com/qygh/mtr.git

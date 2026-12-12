@@ -85,31 +85,17 @@ USING MTR ON WINDOWS
 For WSL2, install MTR through your Linux distribution. On Ubuntu, run
 `sudo apt-get install mtr`.
 
-WSL1 can run the Linux frontend with the native Windows IPv4 and IPv6 ICMP
-helper through Windows interop. Build `mtr` in WSL from this branch. Place the
-x64 `mtr-packet-win32.exe` from the same revision in a Windows directory and
-point `MTR_PACKET` at its WSL path. This setup requires no Cygwin installation.
-
-    export MTR_PACKET=/mnt/c/Tools/MTR/mtr-packet-win32.exe
-    ./mtr -4 -n -r -c 3 127.0.0.1
-    ./mtr -6 -n -r -c 3 ::1
-
-The [WSL1 specification](docs/wsl1-native-helper.md) covers building both
-executables, supported probes, and testing routed destinations.
+On WSL1, download the prebuilt x64 Windows helper and the Linux source
+tarball from the release. The helper runs without Cygwin and supports
+IPv4 and IPv6 ICMP. Build only the Linux frontend from the tarball, then
+set `MTR_PACKET` to the helper's path. [WSL1 release setup](docs/wsl1-native-helper.md#install-from-the-release)
 
 USING MTR ON TERMUX
 ===
 
-Use a local `mtr-rootless` build for the architecture reported by
-`dpkg --print-architecture` in the standard Termux app. The package builder
-supports `aarch64` and `x86_64`.
-
-    apt install "./mtr-rootless-$(dpkg --print-architecture).deb"
-    mtr -4 -n -u -r -c 3 example.com
-
-The [Termux specification](docs/termux-rootless.md) covers building inside
-the app or cross-building a package with the Android NDK. It also gives
-commands for checking IPv4 and IPv6 in both ICMP and UDP modes.
+Install the released `mtr-rootless` package for `aarch64` or `x86_64`
+from the standard Termux app. The package includes both executables and
+installs without root or a compiler. [Termux release installation](docs/termux-rootless.md#install-from-the-release)
 
 BUILDING FOR WINDOWS (TRADITIONAL METHOD)
 ===
