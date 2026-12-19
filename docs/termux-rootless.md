@@ -43,7 +43,7 @@ Termux uses the same terminal UI and Unix helper as Linux. Packaging supplies th
 
 ## Build in the app
 
-From a clean checkout in Termux, install the build tools. This route writes `mtr` and `mtr-packet` into `$PREFIX/bin` with mode `0755`. Avoid overwriting files managed by an installed package.
+This route writes `mtr` and `mtr-packet` into `$PREFIX/bin` with mode `0755`. Avoid overwriting files managed by an installed package. From a fresh Termux shell, install the build tools and build from Git.
 
 ```sh
 pkg install git clang make autoconf automake pkg-config ncurses
@@ -53,6 +53,8 @@ sh packaging/termux/build.sh -j2
 mtr -vv
 sh test/termux-smoke.sh
 ```
+
+With the prepared `mtr-0.96-rootless.2.tar.gz` release, install `clang make pkg-config ncurses`, extract the tarball and run the last three commands from `mtr-0.96-rootless.2/`. The tarball already includes `configure`.
 
 The script enables IP information and sets the ncurses runpath to `$PREFIX/lib`. The terminal builds omit GTK and Jansson.
 

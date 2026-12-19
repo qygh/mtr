@@ -25,5 +25,11 @@ test -f "$distdir/.tarball-version"
 actual_version=$(cat "$distdir/.tarball-version")
 test "$actual_version" = "$expected_version"
 
+# Cross-package builders and the manual page rules use these scripts
+# directly, even when configure was generated before distribution.
+test -x "$distdir/build-aux/mangen.sh"
+test -x "$distdir/build-aux/git-version-gen"
+test "$(cd "$distdir" && ./build-aux/git-version-gen .tarball-version)" = "$expected_version"
+
 configure_version=$("$distdir/configure" --version | sed -n '1p')
 test "$configure_version" = "mtr configure $expected_version"

@@ -2,7 +2,11 @@ EXTRA_DIST = \
 	AGENTS.md \
 	README.md \
 	BSDCOPYING \
+	FORMATS \
 	SECURITY \
+	bootstrap.sh \
+	build-aux/git-version-gen \
+	build-aux/mangen.sh \
 	build-aux/mtr.bat \
 	docs/portability.md \
 	docs/release.md \

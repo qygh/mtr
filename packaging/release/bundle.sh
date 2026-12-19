@@ -31,7 +31,10 @@ make dist-gzip
 source_tar="mtr-$version.tar.gz"
 install -m 0644 "$source_tar" "$out/"
 cp mtr.8 "$work/mtr-wsl1-x64/"
-install -m 0644 COPYING BSDCOPYING docs/wsl1-native-helper.md "$work/mtr-wsl1-x64/"
+install -m 0644 COPYING BSDCOPYING README.md AGENTS.md "$work/mtr-wsl1-x64/"
+mkdir -p "$work/mtr-wsl1-x64/docs/releases"
+install -m 0644 docs/*.md "$work/mtr-wsl1-x64/docs/"
+install -m 0644 docs/releases/*.md "$work/mtr-wsl1-x64/docs/releases/"
 cd "$work/mtr-wsl1-x64"
 printf '%s\n' "$revision" > REVISION
 install -m 0755 "$win" mtr-packet-win32.exe

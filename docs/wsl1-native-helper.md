@@ -25,7 +25,7 @@ tar -xzf mtr-wsl1-x64.tar.gz -C "$dest" &&
 ln -s "$dest/mtr-wsl1-x64/mtr-wsl1" "$HOME/.local/bin/mtr-wsl1"
 ```
 
-The symlink command leaves an existing launcher alone. If `$HOME/.local/bin` is on your `PATH` you can use `mtr-wsl1`. Use the full path otherwise.
+The symlink command leaves an existing launcher alone. If `$HOME/.local/bin` is on your `PATH` you can use `mtr-wsl1`. Use the full path otherwise. An offline copy of this guide is in `mtr-wsl1-x64/docs/wsl1-native-helper.md`.
 
 ```sh
 tool="$HOME/.local/bin/mtr-wsl1"

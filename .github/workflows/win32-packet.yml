@@ -124,6 +124,17 @@ jobs:
           path: packages
       - name: Package the tested executables, corresponding source and checksums
         run: bash packaging/release/bundle.sh frontend helper/build-win32/mtr-packet-win32.exe packages dist
+      - name: Check the prepared source without a Git checkout or bootstrap
+        run: |
+          version=$(cat .tarball-version)
+          cd "$RUNNER_TEMP"
+          tar -xzf "$GITHUB_WORKSPACE/dist/mtr-$version.tar.gz"
+          cd "mtr-$version"
+          test "$(./build-aux/git-version-gen .tarball-version)" = "$version"
+          ./configure --without-gtk --without-jansson --with-ipinfo
+          make -j2 mtr mtr-packet
+          test "$(./mtr --version)" = "mtr $version"
+          ./mtr -vv | grep -Eq 'ipinfo +yes'
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
