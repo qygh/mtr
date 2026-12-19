@@ -34,7 +34,7 @@ fi
 mkdir "$work/build"
 cd "$work/build"
 export CC="gcc --sysroot=$sys -B$libdir/"
-export CPPFLAGS='' CFLAGS="-O2 -g0 -Wall"
+export CPPFLAGS='' CFLAGS="-O2 -g0 -Wall -ffile-prefix-map=$src=."
 export LDFLAGS="-L$libdir -L$sys/lib/x86_64-linux-gnu -Wl,-rpath-link,$sys/lib/x86_64-linux-gnu -Wl,-rpath-link,$libdir"
 export PKG_CONFIG_LIBDIR="$libdir/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$sys"
 "$src/configure" --without-gtk --with-ipinfo --without-jansson

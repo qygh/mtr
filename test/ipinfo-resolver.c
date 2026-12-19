@@ -26,6 +26,11 @@ int res_query(const char *name, int dns_class, int type,
         first = " 64513 | 2001:db8::/32";
     } else if (!strcmp(name, "1.0.0.127.invalid.test")) {
         first = "64514";
+    } else if (!strcmp(name, "1.0.0.127.control.test")) {
+        first = "64515\033";
+    } else if (!strcmp(name, "1.0.0.127.partial.test")) {
+        first = "64516";
+        last = "";
     } else {
         return -1;
     }

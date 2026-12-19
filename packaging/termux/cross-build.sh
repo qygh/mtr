@@ -35,7 +35,7 @@ fi
 (
     cd "$work/build"
     CC="$tools/${triple}24-clang" AR="$tools/llvm-ar" RANLIB="$tools/llvm-ranlib" \
-    CFLAGS="-O2 -g0 -Wall" \
+    CFLAGS="-O2 -g0 -Wall -ffile-prefix-map=$src=." \
     CPPFLAGS="-I$work/deps$prefix/include" \
     LDFLAGS="-L$libs -Wl,-rpath,$prefix/lib -Wl,-z,max-page-size=16384" \
     PKG_CONFIG_LIBDIR="$libs/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$work/deps" \

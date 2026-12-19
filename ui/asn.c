@@ -81,9 +81,14 @@ static bool copy_txt(char *text, const unsigned char *data, size_t length)
     while (length) {
         size_t count = *data++;
         length--;
-        if (count > length || count > NAMELEN - used ||
-            memchr(data, '\0', count)) {
+        if (count > length || count > NAMELEN - used) {
             return false;
+        }
+        /* Do not send control characters from a TXT record to the terminal. */
+        for (size_t i = 0; i < count; i++) {
+            if (data[i] < 32 || data[i] == 127) {
+                return false;
+            }
         }
         memcpy(text + used, data, count);
         used += count;
@@ -367,7 +372,8 @@ static char *get_ipinfo(
     }
 
     record = lookup_record(ctl, lookup_key);
-    return record->fields[ipinfo_no] ? record->fields[ipinfo_no] : record->fields[0];
+    return record->fields[ipinfo_no] && *record->fields[ipinfo_no] ?
+           record->fields[ipinfo_no] : NULL;
 }
 
 ATTRIBUTE_CONST size_t get_iiwidth_len(
