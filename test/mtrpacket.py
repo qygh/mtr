@@ -38,7 +38,10 @@ except ImportError:
     pass
 
 
-IPV6_TEST_HOST = 'google-public-dns-a.google.com'
+IPV4_TEST_HOST = os.environ.get('MTR_TEST_REMOTE4', '8.8.8.8')
+IPV6_TEST_HOST = os.environ.get('MTR_TEST_REMOTE6', 'google-public-dns-a.google.com')
+SILENT_TEST_HOST = os.environ.get('MTR_TEST_SILENT', '8.8.254.254')
+TCP_VERIFY_TARGET = os.environ.get('MTR_TEST_SILENT', '192.0.2.1')
 
 
 class MtrPacketExecuteError(Exception):
@@ -261,7 +264,8 @@ class MtrPacketTest(unittest.TestCase):
         try:
             self.packet_process.kill()
         except OSError:
-            return
+            pass
+        self.packet_process.wait()
 
     def parse_reply(self, timeout=10.0):  # type: (float) -> MtrPacketReply
         '''Read the next reply from mtr-packet and parse it into

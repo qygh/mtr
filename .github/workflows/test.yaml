@@ -27,12 +27,10 @@ jobs:
       - name: Bootstrap
         run: ./bootstrap.sh
       - name: Configure
-        run: ./configure --without-gtk --without-jansson
+        run: ./configure --without-gtk --with-ipinfo --without-jansson
       - name: Make
         run: make -j $(nproc)
-      - name: Run sample mtr against 1.1.1.1
-        run: ./mtr --report --report-cycles 1 -m 1 1.1.1.1
-      - name: Run test - file_hosts.py
-        run: python3 ./test/file_hosts.py
-      - name: Run test - cmdparse.py
-        run: sudo python3 ./test/cmdparse.py
+      - name: Check the frontend build
+        run: ./mtr -vv | grep -E 'ipinfo +yes'
+      - name: Test both address families on an isolated route and run make check
+        run: sudo unshare --net python3 test/rootless-route.py --check

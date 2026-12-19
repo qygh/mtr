@@ -6,6 +6,7 @@ EXTRA_DIST = \
 	docs/termux-rootless.md \
 	docs/wsl1-native-helper.md \
 	packaging/termux/build.sh \
+	packaging/termux/cross-build.sh \
 	packaging/termux/package.sh \
 	packaging/win32/build.cmd \
 	packet/packet_win32.c \
@@ -17,6 +18,7 @@ TESTS = \
 	test/capability-drop.py \
 	test/dist-version.sh \
 	test/file_hosts.py \
+	test/ipinfo.sh \
 	format-count-test \
 	test/cmdparse.py \
 	test/param.py \
@@ -31,6 +33,9 @@ TEST_FILES = \
 	test/mtrpacket.py \
 	test/param.py \
 	test/probe.py \
+	test/ipinfo.sh \
+	test/ipinfo-resolver.c \
+	test/rootless-route.py \
 	test/unprivileged-udp.c \
 	test/unprivileged-udp.py \
 	test/termux-smoke.sh \
@@ -128,6 +133,7 @@ mtr_packet_SOURCES = \
 	packet/command.c packet/command.h \
 	packet/platform.h \
 	packet/probe.c packet/probe.h \
+	packet/probe_limits.h \
 	packet/utils.h \
 	packet/protocols.h \
 	packet/timeval.c packet/timeval.h \

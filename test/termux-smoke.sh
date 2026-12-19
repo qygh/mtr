@@ -19,7 +19,9 @@ cat /proc/self/attr/current
 printf '\n'
 grep -E '^(CapEff|Seccomp):' /proc/self/status
 grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status
-"$mtr" --version
+"$mtr" -vv
+"$mtr" -vv | grep -Eq 'ipinfo +yes'
+"$mtr" --ipinfo 0,1 --help | grep -q -- --ipinfo
 
 run_report() {
     family=$1
@@ -56,9 +58,18 @@ check_icmp() {
     printf '%s\n' "$report" | awk -v target="$3" '$2 == target {found=1} END {exit !found}'
 }
 
+check_tcp() {
+    printf '\nIPv%s TCP loopback to %s\n' "$1" "$3"
+    reply=$(printf '1 check-support feature tcp ip-version %s\n2 send-probe %s %s protocol tcp port 65534 timeout 2\n' \
+        "$1" "$2" "$3" | "$packet")
+    printf '%s\n' "$reply"
+    printf '%s\n' "$reply" | grep -Fxq '1 feature-support support ok'
+    printf '%s\n' "$reply" | grep -Fq "2 reply $2 $3 round-trip-time "
+}
+
 check_first_hop() {
-    printf '\nIPv%s UDP first hop toward %s\n' "$1" "$2"
-    report=$(run_report "$1" "$2" -u)
+    printf '\nIPv%s %s first hop toward %s\n' "$1" "$3" "$2"
+    report=$(run_report "$1" "$2" "$3")
     printf '%s\n' "$report"
     printf '%s\n' "$report" | awk '$1 == "1.|--" && $2 ~ /[.:]/ {found=1} END {exit !found}'
 }
@@ -67,10 +78,14 @@ check_loopback 4 ip-4 127.0.0.1
 check_loopback 6 ip-6 ::1
 check_icmp 4 ip-4 127.0.0.1
 check_icmp 6 ip-6 ::1
+check_tcp 4 ip-4 127.0.0.1
+check_tcp 6 ip-6 ::1
 if [ -n "${1:-}" ]; then
-    check_first_hop 4 "$1"
+    check_first_hop 4 "$1" -u
+    check_first_hop 4 "$1" -T
 fi
 if [ -n "${2:-}" ]; then
-    check_first_hop 6 "$2"
+    check_first_hop 6 "$2" -u
+    check_first_hop 6 "$2" -T
 fi
 printf '\nTermux smoke checks passed.\n'

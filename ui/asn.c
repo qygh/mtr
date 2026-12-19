@@ -46,41 +46,57 @@
 #include <resolv.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <search.h>
 
 #include "mtr.h"
 #include "asn.h"
 #include "utils.h"
 
-/* #define IIDEBUG */
-#ifdef IIDEBUG
-#include <syslog.h>
-#define DEB_syslog syslog
-#else
-#define DEB_syslog(...) do {} while (0)
-#endif
+#define CACHE_SIZE 128
+#define ITEMSEP '|'
+#define NAMELEN 127
+#define UNKN "???"
 
-#define IIHASH_HI	128
-#define ITEMSMAX	15
-#define ITEMSEP	'|'
-#define NAMELEN	127
-#define UNKN	"???"
-
-static int iihash = 0;
 static char fmtinfo[128];
 static char fmtfield[128];
 
 /* items width: ASN, Route, Country, Registry, Allocated */
 static const int iiwidth[] = { 12, 19, 4, 8, 11 };       /* item len + space */
 
-typedef char *items_t[ITEMSMAX + 1];
-static items_t items_a;         /* without hash: items */
-static char txtrec[NAMELEN + 1];        /* without hash: txtrec */
-static items_t *items = &items_a;
+/* hsearch is unavailable on some supported C libraries. Keep the text and
+   its field pointers together so eviction needs no separate allocations. */
+struct ipinfo_record {
+    char domain[NAMELEN + 1];
+    char text[NAMELEN + 1];
+    char *fields[MAX_IPINFO_FIELDS];
+};
+
+static struct ipinfo_record cache[CACHE_SIZE];
+static unsigned int next_record;
+
+/* DNS TXT records can contain more than one length-prefixed string. */
+static bool copy_txt(char *text, const unsigned char *data, size_t length)
+{
+    size_t used = 0;
+
+    while (length) {
+        size_t count = *data++;
+        length--;
+        if (count > length || count > NAMELEN - used ||
+            memchr(data, '\0', count)) {
+            return false;
+        }
+        memcpy(text + used, data, count);
+        used += count;
+        data += count;
+        length -= count;
+    }
+    text[used] = '\0';
+    return used != 0;
+}
 
 #ifdef __APPLE__
 typedef struct query_context {
-    char txt[NAMELEN + 1];
+    char *text;
     bool more;
 } query_context_t;
 
@@ -99,35 +115,19 @@ static void query_callback(
 ) {
     struct query_context *q_context = (struct query_context *)context;
 
-    if (errorCode == kDNSServiceErr_NoError && rdlen > 1) {
-        memset(q_context->txt, 0, sizeof(q_context->txt));
-        int remain = sizeof(q_context->txt) - 1;
-        char *p = q_context->txt;
-        const unsigned char *ptr = rdata;
-        const unsigned char *end = ptr + rdlen;
-
-        while (ptr < end) {
-            int len = *ptr++;
-            if (ptr + len > end) {
-                break;
-            }
-            memcpy(p, ptr, (len < remain) ? len : remain);
-            p += len;
-            ptr += len;
-            remain -= len;
-            if (remain <= 0) break;
-        }
+    if (errorCode == kDNSServiceErr_NoError && rdlen > 1 &&
+        !copy_txt(q_context->text, rdata, rdlen)) {
+        q_context->text[0] = '\0';
     }
     q_context->more = (flags & kDNSServiceFlagsMoreComing) && (errorCode == kDNSServiceErr_NoError);
 }
 #endif
 
-static char *ipinfo_lookup(
-    const char *domain)
+static bool ipinfo_lookup(const char *domain, char *text)
 {
 #ifdef __APPLE__
     DNSServiceRef serviceRef;
-    struct query_context context = {};
+    struct query_context context = { .text = text };
     DNSServiceErrorType error;
 
     error = DNSServiceQueryRecord(&serviceRef, 0, 0, domain,
@@ -136,14 +136,14 @@ static char *ipinfo_lookup(
 
     if (error != kDNSServiceErr_NoError) {
         fprintf(stderr, "mtr: DNSServiceQueryRecord failed: %d\n", error);
-        return xstrdup(UNKN);
+        return false;
     }
 
     int dns_sd_fd = DNSServiceRefSockFD(serviceRef);
     if (dns_sd_fd < 0) {
         fprintf(stderr, "mtr: DNSServiceRefSockFD failed\n");
         DNSServiceRefDeallocate(serviceRef);
-        return xstrdup(UNKN);
+        return false;
     }
 
     do {
@@ -170,142 +170,71 @@ static char *ipinfo_lookup(
 
     DNSServiceRefDeallocate(serviceRef);
 
-    if (context.txt[0]) {
-        if (iihash) {
-            DEB_syslog(LOG_INFO, "Malloc-txt(%p): %s", context.txt, context.txt);
-            return strdup(context.txt);
-        } else {
-            xstrncpy(txtrec, context.txt, sizeof(txtrec));
-            return txtrec;
-        }
-    }
-
-    return xstrdup(UNKN);
+    return text[0] != '\0';
 #else
-    unsigned char answer[PACKETSZ], *pt;
-    char host[128];
-    char *txt;
-    int len, exp, size, txtlen, type;
-
+    unsigned char answer[NS_PACKETSZ];
+    ns_msg message;
+    int len;
 
     if (res_init() < 0) {
-        error(0, 0, "@res_init failed");
-        return NULL;
+        return false;
     }
-
-    memset(answer, 0, PACKETSZ);
-    if ((len = res_query(domain, C_IN, T_TXT, answer, PACKETSZ)) < 0) {
-        if (iihash)
-            DEB_syslog(LOG_INFO, "Malloc-txt: %s", UNKN);
-        return xstrdup(UNKN);
+    len = res_query(domain, ns_c_in, ns_t_txt, answer, sizeof(answer));
+    if (len < 0 || (size_t)len > sizeof(answer) ||
+        ns_initparse(answer, len, &message) < 0) {
+        return false;
     }
-    // Clip len to PACKETSZ. -- Michał Majchrowicz
-    if (len > PACKETSZ) len = PACKETSZ;
+    for (int i = 0; i < ns_msg_count(message, ns_s_an); i++) {
+        ns_rr rr;
 
-    pt = answer + sizeof(HEADER);
-
-    if ((exp =
-         dn_expand(answer, answer + len, pt, host, sizeof(host))) < 0) {
-        printf("@dn_expand failed\n");
-        return NULL;
+        if (ns_parserr(&message, ns_s_an, i, &rr) < 0) {
+            return false;
+        }
+        if (ns_rr_type(rr) == ns_t_txt && ns_rr_class(rr) == ns_c_in) {
+            return copy_txt(text, ns_rr_rdata(rr), ns_rr_rdlen(rr));
+        }
     }
-
-    pt += exp;
-
-    GETSHORT(type, pt);
-    if (type != T_TXT) {
-        printf("@Broken DNS reply.\n");
-        return NULL;
-    }
-
-    pt += INT16SZ;              /* class */
-
-    if ((exp =
-         dn_expand(answer, answer + len, pt, host, sizeof(host))) < 0) {
-        printf("@second dn_expand failed\n");
-        return NULL;
-    }
-
-    pt += exp;
-    GETSHORT(type, pt);
-    if (type != T_TXT) {
-        printf("@Not a TXT record\n");
-        return NULL;
-    }
-
-    pt += INT16SZ;              /* class */
-    pt += INT32SZ;              /* ttl */
-    GETSHORT(size, pt);
-    txtlen = *pt;
-
-
-    if (txtlen >= size || !txtlen) {
-        printf("@Broken TXT record (txtlen = %d, size = %d)\n", txtlen,
-               size);
-        return NULL;
-    }
-
-    if (txtlen > NAMELEN)
-        txtlen = NAMELEN;
-
-    if (iihash) {
-        txt = xmalloc(txtlen + 1);
-    } else
-        txt = (char *) txtrec;
-
-    pt++;
-    xstrncpy(txt, (char *) pt, txtlen + 1);
-
-    if (iihash)
-        DEB_syslog(LOG_INFO, "Malloc-txt(%p): %s", txt, txt);
-
-    return txt;
+    return false;
 #endif
 }
 
-/* originX.asn.cymru.com txtrec:    ASN | Route | Country | Registry | Allocated */
-static char *split_txtrec(
-    struct mtr_ctl *ctl,
-    char *txt_rec,
-    int ipinfo_no)
+/* originX.asn.cymru.com: ASN | Route | Country | Registry | Allocated */
+static struct ipinfo_record *lookup_record(struct mtr_ctl *ctl, const char *domain)
 {
-    char *prev;
-    char *next;
-    int i = 0, j;
+    struct ipinfo_record *record;
+    char *field;
 
-    if (!txt_rec)
-        return NULL;
-    if (iihash) {
-        DEB_syslog(LOG_INFO, "Malloc-tbl: %s", txt_rec);
-        if (!(items = malloc(sizeof(*items)))) {
-            DEB_syslog(LOG_INFO, "Free-txt(%p)", txt_rec);
-            free(txt_rec);
-            return NULL;
+    for (int i = 0; i < CACHE_SIZE; i++) {
+        if (!strcmp(cache[i].domain, domain)) {
+            return &cache[i];
         }
     }
 
-    prev = txt_rec;
-
-    while ((next = strchr(prev, ITEMSEP)) && (i < ITEMSMAX)) {
-        *next = '\0';
-        next++;
-        (*items)[i] = trim(prev, ITEMSEP);
-        prev = next;
-        i++;
+    record = &cache[next_record];
+    next_record = (next_record + 1) % CACHE_SIZE;
+    memset(record, 0, sizeof(*record));
+    xstrncpy(record->domain, domain, sizeof(record->domain));
+    if (!ipinfo_lookup(domain, record->text)) {
+        xstrncpy(record->text, UNKN, sizeof(record->text));
     }
-    (*items)[i] = trim(prev, ITEMSEP);
 
-    if (i < ITEMSMAX)
-        i++;
-    for (j = i; j <= ITEMSMAX; j++)
-        (*items)[j] = NULL;
+    field = record->text;
+    for (int i = 0; i < MAX_IPINFO_FIELDS; i++) {
+        char *next = strchr(field, ITEMSEP);
 
-    if (i > ctl->ipinfo_max)
-        ctl->ipinfo_max = i;
-    if (ipinfo_no >= i) {
-        return (*items)[0];
-    } else
-        return (*items)[ipinfo_no];
+        if (next) {
+            *next++ = '\0';
+        }
+        record->fields[i] = trim(field, ITEMSEP);
+        if (i > ctl->ipinfo_max) {
+            ctl->ipinfo_max = i;
+        }
+        if (!next) {
+            break;
+        }
+        field = next;
+    }
+    return record;
 }
 
 #ifdef ENABLE_IPV6
@@ -398,10 +327,9 @@ static char *get_ipinfo(
 {
     char key[NAMELEN];
     char lookup_key[NAMELEN];
-    char *val = NULL;
-    ENTRY item;
+    struct ipinfo_record *record;
 
-    if (!addr)
+    if (!addr || ipinfo_no < 0 || ipinfo_no >= MAX_IPINFO_FIELDS)
         return NULL;
 
     if (ctl->af == AF_INET6) {
@@ -438,33 +366,8 @@ static char *get_ipinfo(
             return NULL;
     }
 
-    if (iihash) {
-        ENTRY *found_item;
-
-        DEB_syslog(LOG_INFO, ">> Search: %s", key);
-        item.key = key;
-        item.data = NULL;
-        if ((found_item = hsearch(item, FIND))) {
-            if (!(val = (*((items_t *) found_item->data))[ipinfo_no]))
-                val = (*((items_t *) found_item->data))[0];
-            DEB_syslog(LOG_INFO, "Found (hashed): %s", val);
-        }
-    }
-
-    if (!val) {
-        DEB_syslog(LOG_INFO, "Lookup: %s", key);
-        if ((val = split_txtrec(ctl, ipinfo_lookup(lookup_key), ipinfo_no))) {
-            DEB_syslog(LOG_INFO, "Looked up: %s", key);
-            if (iihash)
-                if ((item.key = xstrdup(key))) {
-                    item.data = (void *) items;
-                    hsearch(item, ENTER);
-                    DEB_syslog(LOG_INFO, "Insert into hash: %s", key);
-                }
-        }
-    }
-
-    return val;
+    record = lookup_record(ctl, lookup_key);
+    return record->fields[ipinfo_no] ? record->fields[ipinfo_no] : record->fields[0];
 }
 
 ATTRIBUTE_CONST size_t get_iiwidth_len(
@@ -568,17 +471,14 @@ int is_printii(
 void asn_open(
     struct mtr_ctl *ctl)
 {
-    DEB_syslog(LOG_INFO, "hcreate(%d)", IIHASH_HI);
-    if (!(iihash = hcreate(IIHASH_HI)))
-        error(0, errno, "ipinfo hash");
+    (void)ctl;
+    memset(cache, 0, sizeof(cache));
+    next_record = 0;
 }
 
 void asn_close(
     struct mtr_ctl *ctl)
 {
-    if (iihash) {
-        DEB_syslog(LOG_INFO, "hdestroy()");
-        hdestroy();
-        iihash = 0;
-    }
+    (void)ctl;
+    memset(cache, 0, sizeof(cache));
 }

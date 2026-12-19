@@ -40,6 +40,11 @@ stamp-h1*
 
 /test/*.py.log
 /test/*.py.trs
+/test/*.sh.log
+/test/*.sh.trs
+/format-count-test
+/format-count-test.log
+/format-count-test.trs
 
 /mtr-*.tar.gz
 *.swp

@@ -268,7 +268,7 @@ class TestCommandParse(mtrpacket.MtrPacketTest):
         Test that, when outstanding requests are complete, the process
         terminates following stdin being closed.'''
 
-        self.write_command('15 send-probe ip-4 8.8.254.254 timeout 1')
+        self.write_command('15 send-probe ip-4 ' + mtrpacket.SILENT_TEST_HOST + ' timeout 1')
         self.packet_process.stdin.close()
         time.sleep(2)
         self.read_reply()

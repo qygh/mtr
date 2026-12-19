@@ -21,7 +21,6 @@
 
 import socket
 import struct
-import sys
 import time
 import unittest
 
@@ -67,7 +66,7 @@ def test_basic_remote_probe(test, ip_version, protocol):
     if ip_version == 6:
         address_str = 'ip-6 ' + resolve_ipv6_address(mtrpacket.IPV6_TEST_HOST)
     elif ip_version == 4:
-        address_str = 'ip-4 8.8.8.8'
+        address_str = 'ip-4 ' + mtrpacket.IPV4_TEST_HOST
     else:
         raise ValueError(ip_version)
 
@@ -110,9 +109,7 @@ def test_basic_probe(test, ip_version, protocol):
     destination with a particular protocol.'''
 
     if not check_feature(test, protocol):
-        err_str = 'Skipping ' + protocol + ' test due to no support\n'
-        sys.stderr.write(err_str.encode('utf-8'))
-        return
+        test.skipTest(protocol + ' unavailable')
 
     test_basic_remote_probe(test, ip_version, protocol)
     test_basic_local_probe(test, ip_version, protocol)
@@ -124,33 +121,22 @@ class TestProbeICMPv4(mtrpacket.MtrPacketTest):
     def test_probe(self):
         'Test sending regular ICMP probes to known addresses'
 
-        #  Probe Google's well-known DNS server and expect a reply
-        self.write_command('14 send-probe ip-4 8.8.8.8')
+        #  The routed test destination must reply.
+        self.write_command('14 send-probe ip-4 ' + mtrpacket.IPV4_TEST_HOST)
         reply = self.parse_reply()
         self.assertEqual(reply.token, 14)
         self.assertEqual(reply.command_name, 'reply')
         self.assertIn('ip-4', reply.argument)
-        self.assertEqual(reply.argument['ip-4'], '8.8.8.8')
+        self.assertEqual(reply.argument['ip-4'], mtrpacket.IPV4_TEST_HOST)
         self.assertIn('round-trip-time', reply.argument)
 
     def test_timeout(self):
         'Test timeouts when sending to a non-existent address'
 
-        #
-        #  Probe a non-existent address, and expect no reply
-        #
-        #  I'm not sure what the best way to find an address that doesn't
-        #  exist, but is still route-able.  If we use a reserved IP
-        #  address range, Windows will tell us it is non-routeable,
-        #  rather than timing out when transmitting to that address.
-        #
-        #  We're just using a currently unused address in Google's
-        #  range instead.  This is probably not the best solution.
-        #
-
+        # Use a routed address that silently discards packets.
         # pylint: disable=locally-disabled, unused-variable
         for i in range(16):
-            self.write_command('15 send-probe ip-4 8.8.254.254 timeout 1')
+            self.write_command('15 send-probe ip-4 ' + mtrpacket.SILENT_TEST_HOST + ' timeout 1')
             reply = self.parse_reply()
             self.assertEqual(reply.token, 15)
             self.assertEqual(reply.command_name, 'no-reply')
@@ -158,12 +144,12 @@ class TestProbeICMPv4(mtrpacket.MtrPacketTest):
     def test_exhaust_probes(self):
         'Test exhausting all available probes'
 
-        probe_count = 4 * 1024
+        probe_count = 10 * 1024 + 1  # MAX_PROBES plus the first rejected probe
         token = 1024
 
         # pylint: disable=locally-disabled, unused-variable
         for i in range(probe_count):
-            command = str(token) + ' send-probe ip-4 8.8.254.254 timeout 60'
+            command = str(token) + ' send-probe ip-4 ' + mtrpacket.SILENT_TEST_HOST + ' timeout 60'
             token += 1
             self.write_command(command)
 
@@ -177,7 +163,8 @@ class TestProbeICMPv4(mtrpacket.MtrPacketTest):
                 if reply.command_name == 'probes-exhausted':
                     break
 
-        self.assertIsNotNone(reply)
+        if reply is None:
+            reply = self.parse_reply()
         self.assertEqual(reply.command_name, 'probes-exhausted')
 
     def test_timeout_values(self):
@@ -187,20 +174,20 @@ class TestProbeICMPv4(mtrpacket.MtrPacketTest):
         reply after the expected timeout time.'''
 
         begin = time.time()
-        self.write_command('19 send-probe ip-4 8.8.254.254 timeout 0')
+        self.write_command('19 send-probe ip-4 ' + mtrpacket.SILENT_TEST_HOST + ' timeout 0')
         self.parse_reply()
         elapsed = time.time() - begin
         self.assertLess(elapsed, 0.5)
 
         begin = time.time()
-        self.write_command('20 send-probe ip-4 8.8.254.254 timeout 1')
+        self.write_command('20 send-probe ip-4 ' + mtrpacket.SILENT_TEST_HOST + ' timeout 1')
         self.parse_reply()
         elapsed = time.time() - begin
         self.assertGreaterEqual(elapsed, 0.9)
         self.assertLess(elapsed, 1.5)
 
         begin = time.time()
-        self.write_command('21 send-probe ip-4 8.8.254.254 timeout 3')
+        self.write_command('21 send-probe ip-4 ' + mtrpacket.SILENT_TEST_HOST + ' timeout 3')
         self.parse_reply()
         elapsed = time.time() - begin
         self.assertGreaterEqual(elapsed, 2.9)
@@ -209,9 +196,9 @@ class TestProbeICMPv4(mtrpacket.MtrPacketTest):
     def test_ttl_expired(self):
         'Test sending a probe which will have its time-to-live expire'
 
-        #  Probe Google's DNS server, but give the probe only one hop
+        #  Probe the routed destination, but give the probe only one hop
         #  to live.
-        self.write_command('16 send-probe ip-4 8.8.8.8 ttl 1')
+        self.write_command('16 send-probe ip-4 ' + mtrpacket.IPV4_TEST_HOST + ' ttl 1')
         reply = self.parse_reply()
         self.assertEqual(reply.command_name, 'ttl-expired')
         self.assertIn('ip-4', reply.argument)
@@ -230,7 +217,7 @@ class TestProbeICMPv4(mtrpacket.MtrPacketTest):
         # pylint: disable=locally-disabled, unused-variable
         for i in range(loop_count):
             #  Probe the distant host before the local host.
-            self.write_command('17 send-probe ip-4 8.8.8.8 timeout 1')
+            self.write_command('17 send-probe ip-4 ' + mtrpacket.IPV4_TEST_HOST + ' timeout 1')
             self.write_command('18 send-probe ip-4 127.0.0.1 timeout 1')
 
             reply = self.parse_reply()
@@ -249,7 +236,7 @@ class TestProbeICMPv4(mtrpacket.MtrPacketTest):
 
             self.assertEqual(reply.command_name, 'reply')
             self.assertIn('ip-4', reply.argument)
-            self.assertEqual(reply.argument['ip-4'], '8.8.8.8')
+            self.assertEqual(reply.argument['ip-4'], mtrpacket.IPV4_TEST_HOST)
             self.assertIn('round-trip-time', reply.argument)
             second_time = int(reply.argument['round-trip-time'])
 
@@ -269,18 +256,18 @@ class TestProbeICMPv6(mtrpacket.MtrPacketTest):
 
     def __init__(self, *args):
         if mtrpacket.HAVE_IPV6:
-            google_addr = resolve_ipv6_address(mtrpacket.IPV6_TEST_HOST)
+            routed_addr = resolve_ipv6_address(mtrpacket.IPV6_TEST_HOST)
 
-            self.google_addr = google_addr  # type: str
+            self.routed_addr = routed_addr  # type: str
 
         super(TestProbeICMPv6, self).__init__(*args)
 
     @unittest.skipUnless(mtrpacket.HAVE_IPV6, 'No IPv6')
     def test_probe(self):
-        "Test a probe to Google's public DNS server"
+        "Test a probe to the routed IPv6 destination"
 
-        #  Probe Google's well-known DNS server and expect a reply
-        self.write_command('51 send-probe ip-6 ' + self.google_addr)
+        #  The routed test destination must reply.
+        self.write_command('51 send-probe ip-6 ' + self.routed_addr)
         reply = self.parse_reply()
         self.assertEqual(reply.command_name, 'reply')
         self.assertIn('ip-6', reply.argument)
@@ -301,9 +288,9 @@ class TestProbeICMPv6(mtrpacket.MtrPacketTest):
     def test_ttl_expired(self):
         'Test sending a probe which will have its time-to-live expire'
 
-        #  Probe Google's DNS server, but give the probe only one hop
+        #  Probe the routed destination, but give the probe only one hop
         #  to live.
-        cmd = '53 send-probe ip-6 ' + self.google_addr + ' ttl 1'
+        cmd = '53 send-probe ip-6 ' + self.routed_addr + ' ttl 1'
         self.write_command(cmd)
         reply = self.parse_reply()
         self.assertEqual('ttl-expired', reply.command_name)
@@ -407,7 +394,7 @@ class TestProbeTCP(mtrpacket.MtrPacketTest):
         self.assertEqual(reply.command_name, 'reply')
 
 
-TCP_VERIFY_TARGET = '192.0.2.1'  # TEST-NET-1, nobody owns it
+TCP_VERIFY_TARGET = mtrpacket.TCP_VERIFY_TARGET
 TCP_VERIFY_TTL = 64  # high, so no router expires the probe and answers it
 TCP_VERIFY_PORT = 443
 TCP_VERIFY_SOURCE_PORT = 33434  # MIN_PORT, source port of the first probe

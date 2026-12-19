@@ -17,6 +17,8 @@ esac
 
 source_dir=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 version=$(cd "$source_dir" && ./build-aux/git-version-gen .tarball-version)
+# Keep the original 0.96+rootless packages on the upgrade path.
+version=$(printf '%s\n' "$version" | sed 's/-rootless\./+rootless./')
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -31,7 +33,7 @@ install -m 0644 "$source_dir/COPYING" "$source_dir/BSDCOPYING" "$docs"
 
 cat > "$stage/DEBIAN/control" <<EOF
 Package: mtr-rootless
-Version: ${version}+rootless
+Version: $version
 Architecture: $arch
 Maintainer: MTR contributors
 Depends: ncurses
@@ -39,8 +41,8 @@ Conflicts: mtr
 Section: net
 Priority: optional
 Description: MTR network diagnostics for unprivileged Termux sessions
- Traces routes and measures per-hop latency and loss using ordinary
- datagram sockets when the Android kernel supports ICMP error queues.
+ Traces IPv4 and IPv6 routes using ICMP, UDP or TCP sockets and
+ kernel error queues. Includes DNS-based IP information and AS lookups.
 EOF
 
 dpkg-deb -Zxz --root-owner-group --build "$stage" "$output"
