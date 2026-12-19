@@ -18,12 +18,29 @@ point.
 mtr is distributed under the GNU General Public License version 2.
 See the COPYING file for details.
 
-This fork's `wsl1-termux` branch adds support for WSL1 and unrooted Termux.
-See the [portability project status](docs/portability.md) for supported modes,
-validation results, and instructions for continuing development.
+## WSL1 and Termux release
+
+The [v0.96-rootless.2 release](https://github.com/qygh/mtr/releases/tag/v0.96-rootless.2)
+of this fork supports IPv4 and IPv6 ICMP, UDP (`-u`) and TCP (`-T`) probes.
+Both terminal builds include `--ipinfo` and `--aslookup`.
+
+| Environment | Download | Setup |
+| --- | --- | --- |
+| WSL1 on x64 Windows | `mtr-wsl1-x64.tar.gz` | [Use the bundled Linux frontend and native Windows helper](docs/wsl1-native-helper.md#install-from-the-release) |
+| Termux on ARM64 | `mtr-rootless-aarch64.deb` | [Install as the app user](docs/termux-rootless.md#install-from-the-release) |
+| Termux on x86-64 | `mtr-rootless-x86_64.deb` | [Install as the app user](docs/termux-rootless.md#install-from-the-release) |
+
+Download `SHA256SUMS` with your file. The platform guides show how to verify
+it, install and run MTR without compilation. Some older Android kernels show
+the TCP destination but omit intermediate routers. Use UDP or ICMP in that
+case. See the [support matrix and test results](docs/portability.md) for
+platform limits, IP information privacy and the development handoff.
 
 INSTALLING
 ===
+
+These general instructions cover a standard Unix build. For WSL1 and
+unrooted Termux use the platform guides above.
 
 If you're building this from a tarball, compiling mtr is as
 simple as:
@@ -85,10 +102,11 @@ USING MTR ON WINDOWS
 For WSL2, install MTR through your Linux distribution. On Ubuntu, run
 `sudo apt-get install mtr`.
 
-On WSL1, download the prebuilt x64 Windows helper and the Linux source
-tarball from the release. The helper runs without Cygwin and supports
-IPv4 and IPv6 ICMP. Build only the Linux frontend from the tarball, then
-set `MTR_PACKET` to the helper's path. [WSL1 release setup](docs/wsl1-native-helper.md#install-from-the-release)
+On WSL1, run `mtr-wsl1` from the extracted bundle on a Windows drive.
+It selects the matching Windows executable through `MTR_PACKET`. Windows
+interop must be enabled. No Cygwin installation is required.
+[WSL1 release setup](docs/wsl1-native-helper.md#install-from-the-release) ·
+[Build both parts](docs/wsl1-native-helper.md#build-and-run)
 
 USING MTR ON TERMUX
 ===

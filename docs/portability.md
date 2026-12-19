@@ -1,47 +1,100 @@
 # MTR portability project
 
-This fork supports route tracing as an ordinary user on WSL1 and in the standard Termux app. The release provides a prebuilt Windows packet helper for WSL1 and complete Termux packages. [WSL1 release setup](wsl1-native-helper.md#install-from-the-release) · [Termux release installation](termux-rootless.md#install-from-the-release)
+Start on [qygh/mtr, branch `wsl1-termux`](https://github.com/qygh/mtr/tree/wsl1-termux).
+The [v0.96-rootless.2 release](https://github.com/qygh/mtr/releases/tag/v0.96-rootless.2) provides a complete x64 WSL1 bundle and two Termux packages. Both builds include IP information and IPv4 and IPv6 ICMP, UDP and TCP probes.
 
-For development, start a new checkout on the `wsl1-termux` branch of `qygh/mtr`.
+- [Install, build or test on WSL1](wsl1-native-helper.md)
+- [Install, build or test in Termux](termux-rootless.md)
+- [Release notes](releases/v0.96-rootless.2.md) and [release engineering](release.md)
+
+## Continue development
 
 ```sh
 git clone --branch wsl1-termux https://github.com/qygh/mtr.git
 cd mtr
+git remote -v
+git status --short --branch
 ```
 
-The upstream is `traviscross/mtr`. Keep project work on the fork. Open an upstream pull request only on explicit instruction from the project owner. Keep user-supplied traces, logs, and addresses outside Git. The examples and test fixtures use loopback or synthetic destinations.
+In an existing checkout, check where each remote points before pulling or pushing. Use `git pull --ff-only https://github.com/qygh/mtr.git wsl1-termux` on the project branch. Read [AGENTS.md](../AGENTS.md). Keep user logs, addresses, credentials and device details out of Git, issue reports and CI output. Use loopback or documentation networks for fixtures. Push only to the fork. Open an upstream pull request only on explicit instruction from the owner.
 
-## Support and design
+## Support matrix
 
-| Target | IPv4 and IPv6 scope | Installation and design |
-| --- | --- | --- |
-| WSL1 on x64 Windows | ICMP via Windows interop. Scoped IPv6 destinations, UDP, TCP, and SCTP are outside the native helper's scope. | Build the Linux `mtr` frontend and pair it with `mtr-packet-win32.exe` from the same revision using `MTR_PACKET`. Windows system libraries supply the ICMP API. [WSL1 specification](wsl1-native-helper.md) |
-| Unrooted Termux on `aarch64` and `x86_64` | ICMP and UDP where the Android kernel exposes the corresponding datagram sockets and error queues. | Install `mtr-rootless` for the app's architecture or build inside Termux. The package uses the shared Unix helper. [Termux specification and build instructions](termux-rootless.md) |
-| WSL2 and regular Linux | Standard Unix helper and its existing raw socket path, with a datagram fallback on kernels that provide the required facilities. | Use the distribution package for ordinary WSL2 use. Build this branch to test fork changes. |
+The comparison uses [upstream Linux 0.97 at `237bae4`](https://github.com/traviscross/mtr/tree/237bae4071316626f54d19a211a0de2043a238a0) with a raw-socket helper. This fork is based on [0.96 at `8f325d6`](https://github.com/traviscross/mtr/tree/8f325d6). The upstream Cygwin backend provides ICMP. The fork has no Cygwin dependency on WSL1.
 
-The frontend, reports, and helper command protocol are shared. `ui/cmdpipe.c` starts the helper and negotiates support per address family. `packet/packet_win32.c` contains the native Windows probe implementation. `packet/probe_unix.c`, `packet/construct_unix.c`, and `packet/deconstruct_unix.c` implement the shared Unix socket and reply paths. The Unix helper checks socket capabilities at runtime.
+| Feature | WSL1 native helper | Unrooted Termux | Upstream Linux with raw sockets |
+| --- | --- | --- | --- |
+| IPv4 and IPv6 ICMP | Windows IP Helper | Ping sockets where permitted | Yes |
+| IPv4 and IPv6 UDP, `-u` | Winsock reset indications | Datagram error queues, independent of ping sockets | Yes |
+| IPv4 and IPv6 TCP, `-T` | Winsock connection and ICMP metadata | Connection and TCP error queue. Some kernels report only the destination | Yes |
+| Destination and local ports, `-P` and `-L` | UDP serializes selected source ports. TCP increments from the selected port | Fixed UDP destination ports require a quote including the first two payload bytes. TCP increments from the selected source port | Yes |
+| Source selection, `-a` and `-I` | Windows source address. Linux interface selection works only via a usable address | Unix source selection. Device binding depends on permissions | OS-dependent |
+| TTL, timeout, size, pattern, traffic class | Yes, subject to Windows policy | Yes, subject to kernel policy | Yes, subject to kernel policy |
+| RTT | Milliseconds for ICMP, microsecond units for TCP and UDP | Microsecond units | Microsecond units |
+| MPLS labels, routing marks, SCTP | Unavailable | Outside the unprivileged support scope | Where built, permitted and supported |
+| `--ipinfo`, `--aslookup` | Enabled | Enabled | Build option |
+| Curses, charts, reports, raw events, split, CSV, XML, DNS, statistics | Shared frontend | Shared frontend | Yes with curses |
+| GTK and JSON | Omitted | Omitted | Optional with GTK and Jansson |
+
+ICMP and UDP packet sizes include kernel-supplied headers and have protocol-specific minimums. The kernel controls TCP SYN contents. IPv6 destination zone IDs cannot be transported through the current helper protocol. Routers can rate-limit or suppress replies. A missing hop is not evidence of end-to-end loss.
+
+### What changed
+
+In [the previous release](https://github.com/qygh/mtr/releases/tag/v0.96-rootless.1), the WSL1 helper was ICMP-only and the release shipped just the Windows half. Termux provided ICMP and UDP, with TCP destination detection only and no IP information in the package. This release adds the two socket transports on Windows, reads TCP hop errors in the shared Unix helper, corrects packet sizing and ships matching frontends with IP information.
+
+Upstream has a datagram fallback. In the isolated baseline comparison it could show ICMP hops, but failed to identify the UDP hops and showed only the TCP destination when raw sockets were denied. The fork negotiates each family and transport independently. It keeps the raw path when available. Upstream changes since the fork, including [raw UDP reply matching](https://github.com/traviscross/mtr/commit/f111ce12bd872a0f844c2ede703617db99610468), have not been merged wholesale. Evaluate them separately if rebasing.
+
+## IP information
+
+Use `mtr-wsl1` on WSL1 or `mtr` in Termux. Check `-vv` for `ipinfo yes`. For example, with `target` set to a destination you control and `tool` set to the installed command, run
+
+```sh
+"$tool" -4 -r -w -c 2 --ipinfo 0,1,2,3,4 "$target"
+"$tool" -4 -r -w -c 2 -T -P 443 --aslookup "$target"
+```
+
+Use `-6` with an IPv6 destination. `--ipinfo` (`-y`) accepts comma-separated fields in display order. Field 0 is the origin AS number, 1 the route prefix, 2 the country, 3 the registry and 4 the allocation date. `--aslookup` (`-z`) selects field 0. Missing fields display as `???`. Private, local and unannounced routes may have no entry.
+
+Lookups are off by default. Explicit lookups send hop information via the system DNS resolver, even in numeric display mode (`-n`). The default TXT query names contain reversed IPv4 octets under `origin.asn.cymru.com` or reversed nibbles of the top 64 IPv6 bits under `origin6.asn.cymru.com`. Well-known NAT64 addresses use the embedded IPv4 address. Override the suffixes with `--ipinfo_provider4` and `--ipinfo_provider6` for a compatible DNS service. For private diagnostics leave the options off or use a trusted internal provider.
+
+## Code map
+
+- `ui/cmdpipe.c` selects the helper, negotiates capabilities and passes explicit source constraints. `ui/asn.c` handles DNS TXT parsing and a bounded process-local cache. The UI, reports and command parser are shared.
+- `packet/packet_win32.c` contains the native Win32 probe code. `packaging/wsl1/mtr-wsl1` selects the matching helper with `MTR_PACKET`. Keep Win32 probing out of the Linux frontend.
+- `packet/probe_unix.c` opens sockets by capability and consumes error queues before `SO_ERROR`. `packet/construct_unix.c` constructs packets and connection sockets. `packet/deconstruct_unix.c` matches incoming datagrams. Keep Android build choices in `packaging/termux/`.
+- A socket option succeeding does not prove that the kernel reports intermediate hops. Use the routed tests and keep the selected transport throughout the measurement. Leave unidentified hops unknown.
 
 ## Validation record
 
-| Coverage | Result |
-| --- | --- |
-| Actual x64 WSL1 | The project owner confirmed the native IPv6-enabled build worked on WSL1. The tested bundle was built from `d7b92fa`. The [WSL1 acceptance checklist](wsl1-native-helper.md#acceptance) describes the checks to rerun for a new build. |
-| Windows CI | The [native helper workflow](https://github.com/qygh/mtr/actions/workflows/win32-packet.yml) passed on `01c1866`. It builds the executable, checks its DLL imports, runs the redirected-pipe protocol tests, and uploads the helper with the licenses. It runs on Windows without a WSL1 guest. |
-| Unrooted Termux | Packages built from `01c1866` passed on the official Termux 0.118.3 app in ARM64 Android 10 (API 29) and x86-64 Android 11 (API 30) emulators. Ordinary app users with zero effective capabilities and SELinux enforcing installed and ran the packages. IPv4 and IPv6 ICMP and UDP passed on loopback and on controlled two-hop routes. The interactive curses display worked on both emulators. |
-| Linux | The [compilation workflow](https://github.com/qygh/mtr/actions/workflows/test.yaml) passed on `01c1866`. In a separate restricted Linux environment, the unprivileged UDP regression suite passed. The full `make check` run had the same three failing suites on the branch and its comparison tree (`cmdparse.py`, `param.py`, and `probe.py`). Use a host that permits raw sockets for a full regression run. |
+The [platform workflow](https://github.com/qygh/mtr/actions/workflows/win32-packet.yml) and [Linux workflow](https://github.com/qygh/mtr/actions/workflows/test.yaml) run on the branch and release tags. See the [release runs](https://github.com/qygh/mtr/actions?query=branch%3Av0.96-rootless.2) for the tagged build. These are the checks exercised during development of this release.
 
-The project has emulator coverage for Termux. Physical Android devices and 16 KiB page-size runtime behavior remain unverified. The Android 11 ARM64 guest failed during startup under x86-64 software emulation, so the ARM64 result applies to Android 10. Rerun target tests after changing packet I/O, the Windows helper, or Termux packaging. See the platform specs for the commands and pass criteria.
+| Environment | Passed | Limits |
+| --- | --- | --- |
+| WSL version 1, Windows Server 2022 x64 | Imported a disposable distribution with `--version 1`, verified the version and ran the launcher as Linux UID 1000. Both families passed ICMP, UDP and TCP loopback reports and IP information tests | The Windows CI host can administer the guest. A separate standard Windows account and actual routed Windows paths remain untested |
+| Windows Server 2022 and 2025 x64 | MSVC build and DLL imports, protocol tests, overlapping probes, timeout, UDP size and pattern, closed and listening TCP ports, loopback UDP TTL errors, SDK-format TCP error parsing | The UDP fixture synthesizes ICMP locally. The TCP metadata test substitutes the option read. Neither proves end-to-end Windows router behavior |
+| Termux 0.118.3, Android 14 x86-64 emulator, kernel 6.1 | App terminal with SELinux enforcing, seccomp and zero effective capabilities. Both hops for ICMP, UDP and TCP over both families, including selected ports. IP information and curses passed | Emulator, no physical phone |
+| Termux 0.118.3, Android 10 ARM64 emulator, kernel 4.14 | Installed and upgraded the package under the app UID via `run-as` with SELinux enforcing and zero effective capabilities. Both families passed ICMP and UDP routes, TCP destination checks, IP information and curses | TCP transit hop unknown on this kernel. The `run-as` context differs from an interactive app session. 16 KiB runtime coverage is outstanding |
+| Linux | Ten dual-stack route reports with all capabilities dropped, plus nine `make check` suites including raw probes, denied-socket cases, IP information and distribution checks | Private test network with a router, destination and silent route |
+
+The DNS tests use synthetic TXT responses from `test/ipinfo-resolver.c`, including multiple strings, missing fields, control characters and malformed data. They do not depend on public DNS or validate provider availability. Test fixtures that configure routes or send synthetic ICMP use privileges only in disposable environments. No such privilege is required by the released WSL1 and Termux helpers.
 
 ## Linux regression commands
 
-Install a C compiler, GNU make, Autoconf, Automake, pkg-config, ncurses development files, and Python 3. From the checkout run:
+On a recent Linux host, install a C compiler, GNU make, Autoconf, Automake, pkg-config, ncurses headers, Python 3, iproute2, util-linux and procps. For example, on Debian or Ubuntu run
 
 ```sh
-./bootstrap.sh
-./configure --without-gtk --without-jansson
+sudo apt install build-essential autoconf automake pkg-config libncurses-dev python3 iproute2 util-linux procps
+test -x ./configure || ./bootstrap.sh
+./configure --without-gtk --without-jansson --with-ipinfo
 make -j2
-python3 test/unprivileged-udp.py
-make check
+./mtr -vv
+unshare --user --map-root-user --net python3 test/rootless-route.py --check
 ```
 
-The focused test simulates denied raw and ping sockets. It checks protocol negotiation, a readable error queue, hop and destination reporting, silent probes, and concurrent UDP probes. For other test configurations see `Makefile.am`.
+The harness requires a new network namespace. On a disposable worker that restricts user namespaces, use `sudo unshare --net python3 test/rootless-route.py --check` with trusted source. Omit `--check` for just the ten unprivileged route checks. The harness replaces external hosts in the legacy tests with local fixtures. Bare `make check` uses the legacy defaults. For a focused denial test run `python3 test/unprivileged-udp.py`.
+
+## Remaining validation
+
+1. Run the [WSL1 routed checklist](wsl1-native-helper.md#acceptance) across a controlled router with a standard Windows account. Verify the Winsock TCP and UDP hop addresses against the router.
+2. Run [Termux acceptance](termux-rootless.md#acceptance) on a current ARM64 kernel in an interactive app, including a 16 KiB page-size system and a physical device if available.
+3. When changing discovery or DNS code, repeat the cross-platform tests. For live DNS validation use authorized targets and a trusted resolver. Record only the versions, outcome and limitations.

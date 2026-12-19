@@ -4,6 +4,14 @@ The new release script will do a "git shortlog" to add
 the commit messages here. 
 
 #NEW_STUFF_HERE this is a tag my script looks for. 
+V0.96-rootless.2 (qygh/mtr)
+   * Added native Windows UDP and TCP probes for IPv4 and IPv6.
+   * Read TCP hop errors without raw sockets on compatible Linux and
+     Android kernels. Account for kernel-supplied packet headers.
+   * Enabled IP information and AS lookups in both terminal builds.
+   * Added a complete WSL1 bundle, an ARM64 and x86-64 Termux upgrade,
+     and isolated integration tests. See docs/portability.md.
+
 V0.96
    23hiro (1):
          Merge branch 'traviscross:master' into master

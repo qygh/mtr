@@ -138,6 +138,7 @@ The local Internet Protocol version 6 address to use when sending probes.
 For
 .B udp
 probes, the local port number from which to send probes.
+For TCP and SCTP probes, the first local port in an increasing sequence.
 .HP 7
 .IP
 .B timeout
@@ -200,7 +201,7 @@ Check for support for a particular feature in this version of
 and in this particular operating environment.
 .B check-support
 will reply with
-.BR feature-supported .
+.BR feature-support .
 A
 .B feature
 argument is required.
@@ -236,6 +237,10 @@ or
 .BR 6 .
 When this argument is omitted, the query checks support on either
 address family.
+Support indicates that the relevant sockets or handles can be opened
+and configured. Intermediate replies require the operating system to
+deliver a usable ICMP sender address. A TCP connect can still identify
+the destination on kernels that omit these addresses.
 .SH REPLIES
 .TP
 .B reply

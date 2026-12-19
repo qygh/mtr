@@ -401,6 +401,10 @@ ll.
 In curses mode, use the \fBy\fR key to cycle between these fields one at a time.
 IP information lookup is disabled by default unless this option or
 \fB-z\fR is used.
+The frontend sends hop information in DNS TXT queries to the configured
+provider via the system resolver.  Numeric display disables reverse
+hostname lookups but does not disable an explicit IP information request.
+An unavailable field is displayed as ???.
 .TP
 .B \-z\fR, \fB\-\-aslookup
 Displays the Autonomous System (AS) number alongside each hop.  Equivalent to \fB\-\-ipinfo 0\fR.
@@ -498,6 +502,10 @@ Use UDP datagrams instead of ICMP ECHO.
 .TP
 .B \-T\fR, \fB\-\-tcp
 Use TCP SYN packets instead of ICMP ECHO.
+Successful and refused connections identify the destination.
+Unprivileged probing requires the operating system to supply the sender
+of an ICMP error to identify a router. Some older Android kernels show
+only the TCP destination. Try UDP or ICMP to see routers in this case.
 .I PACKETSIZE
 is ignored, since SYN packets can not contain data.
 .TP
@@ -519,14 +527,21 @@ Use
 when specifying a port for a literal IPv6 address.
 .TP
 .B \-L \fILOCALPORT\fR, \fB\-\-localport \fILOCALPORT
-The source port number for UDP traces.  When this option is not given,
+The source port number for UDP traces. The unprivileged Unix datagram
+and native Windows helpers normally let the system assign a source port.
+The Windows helper serializes explicit source port binds per family to
+avoid confusing overlapping UDP errors. With a fixed destination port,
+the Unix datagram helper requires the router to quote the first two UDP
+payload bytes to identify a probe.
+With raw sockets, when this option is not given,
 UDP traces use the low 16 bits of the mtr process ID as the source port,
 rotating privileged ports into the high end of the UDP port range unless
 .B \-\-port
 was given; in that case, UDP traces encode the probe sequence number in
 the source port instead.
-For TCP and SCTP traces, each probe uses its own source port, counting up
-from 33434.  With this option the count starts at
+For TCP and SCTP traces, each probe uses its own source port.
+The Unix helper counts up from 33434. Windows normally selects an
+ephemeral port for TCP. With this option the count starts at
 .I LOCALPORT
 instead, so that concurrent mtr processes can be given separate port ranges.
 .TP

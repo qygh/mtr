@@ -5,6 +5,8 @@ EXTRA_DIST = \
 	SECURITY \
 	build-aux/mtr.bat \
 	docs/portability.md \
+	docs/release.md \
+	docs/releases/v0.96-rootless.2.md \
 	docs/termux-rootless.md \
 	docs/wsl1-native-helper.md \
 	packaging/termux/build.sh \

@@ -2,111 +2,87 @@
 
 ## Install from the release
 
-Open a regular session in the standard Termux app. Run `dpkg --print-architecture` to identify your package. Use `mtr-rootless-aarch64.deb` for ARM64 or `mtr-rootless-x86_64.deb` for x86-64. [GitHub release downloads](https://github.com/qygh/mtr/releases/tag/v0.96-rootless.1)
+Use a regular terminal in the standard `com.termux` app. The [v0.96-rootless.2 release](https://github.com/qygh/mtr/releases/tag/v0.96-rootless.2) provides `mtr-rootless-aarch64.deb` for ARM64 and `mtr-rootless-x86_64.deb` for x86-64. Both packages install the frontend and the Unix helper. No root, setuid bit or file capabilities are needed.
 
-Run the following commands in Termux. If `curl` is missing, install it with `pkg install curl` first.
+Run these commands in Termux. Install `curl` with `pkg install curl` first if necessary.
 
 ```sh
-mkdir -p "$HOME/mtr-release"
-cd "$HOME/mtr-release"
-release=https://github.com/qygh/mtr/releases/download/v0.96-rootless.1
+dpkg --print-architecture
+mkdir -p "$HOME/mtr-release-2"
+cd "$HOME/mtr-release-2"
+release=https://github.com/qygh/mtr/releases/download/v0.96-rootless.2
 package="mtr-rootless-$(dpkg --print-architecture).deb"
-
 curl -fLO "$release/$package" &&
 curl -fLO "$release/SHA256SUMS" &&
-sha256sum --check --ignore-missing SHA256SUMS &&
+grep -F "  $package" SHA256SUMS | sha256sum --check - &&
 apt install "./$package"
 ```
 
-`apt` installs the ncurses dependency. If the package manager reports a conflict with Termux's standard `mtr` package, remove it with `apt remove mtr` and repeat the installation. Both packages install the same commands.
-
-Check that the installed frontend runs and can reach both loopback addresses with UDP probes:
+`apt` installs ncurses and upgrades the earlier `mtr-rootless` package to `0.96+rootless.2`. If you already have Termux's standard `mtr` installed, review the conflict before replacing it. Both packages supply the same command names. To return to the distribution build, remove `mtr-rootless` and install `mtr`.
 
 ```sh
-mtr --version
-mtr -4 -n -u -r -c 3 127.0.0.1
-mtr -6 -n -u -r -c 3 ::1
+mtr -vv
+mtr -4 -n -r -c 2 127.0.0.1
+mtr -6 -n -r -c 2 -u ::1
+mtr -4 -n -r -c 2 -T -P 56110 127.0.0.1
+mtr -6 -n -r -c 2 -T -P 56110 ::1
 ```
 
-To try ICMP, repeat the commands without `-u`. ICMP requires a usable ping socket for the selected address family.
+Check for `ipinfo yes` and a destination in each report. If ping sockets are denied, use `-u` or `-T`. A closed UDP port normally produces a reply. An open UDP service may be silent. A permitted TCP connection or a refusal identifies the destination. For IP and AS lookups see [IP information](portability.md#ip-information).
 
 ## Scope and socket behavior
 
-Build the terminal frontend and the shared Unix `mtr-packet` helper for the standard `com.termux` app on `aarch64` and `x86_64`. The supported probe modes are IPv4 and IPv6 ICMP and UDP. A supported mode must show real hop addresses and RTT, identify destination arrival, and report a timeout when a probe gets no response. Use ordinary executable permissions. Running MTR must require no root, setuid, or Linux capabilities.
+Termux uses the same terminal UI and Unix helper as Linux. Packaging supplies the standard app prefix, Android toolchain and library paths. There is no Android-specific probe implementation. Negotiate the protocol independently for each family.
 
-- Negotiate protocol and address family independently. When raw sockets are unavailable, try datagram sockets with `IP_RECVERR` or `IPV6_RECVERR`. Check that `recvmsg(MSG_ERRQUEUE)` works before advertising a datagram mode. An empty queue should return `EAGAIN` or `EWOULDBLOCK`.
-- For ICMP datagrams, match echo replies using the identifier the kernel assigns to the ping socket. Read hop errors from the socket's error queue.
-- For UDP, associate queued ICMP errors with the original probe. Use the ICMP sender for the displayed hop. TTL or hop-limit expiry indicates an intermediate hop. A port-unreachable reply from the destination indicates arrival. Ordinary UDP payloads do not count as hop replies.
-- Keep socket handling in the Unix helper and use runtime capability checks for kernel differences. Termux's prefix and ncurses linkage belong in the build and packaging steps. The packaged build disables GTK, ASN/IP information, and JSON output.
+- Keep the Unix raw-socket path on hosts that permit it. Otherwise check for a usable per-socket error queue with `IP_RECVERR` or `IPV6_RECVERR` and `recvmsg(MSG_ERRQUEUE)`. A nonblocking read of an empty queue normally returns `EAGAIN` or `EWOULDBLOCK`. An unsupported facility disables that transport.
+- For ICMP, use a permitted ping socket. Match echo replies with the kernel-assigned identifier. TTL or hop-limit errors arrive in the error queue.
+- For UDP, use datagrams. Increasing destination ports normally identify probes. With a fixed `-P`, the router must quote the two-byte sequence at the start of the UDP payload. `-L` selects the local port. Count port unreachable from the original destination as arrival. Ignore ordinary UDP payloads.
+- For TCP, give each nonblocking connection a socket and a unique source port. `-P` selects the destination port and `-L` seeds the sequence of source ports. Check queued ICMP errors before reading `SO_ERROR`. Validate the original address and quoted TCP ports and use the ICMP sender as the hop. Report timeouts and errors without a usable sender as missing replies.
+- Older kernels can accept the TCP socket option yet omit ICMP metadata. On the tested Android 10 ARM64 kernel (4.14), TCP identified the destination but left the router unknown. On Android 14 x86-64 (6.1), TCP identified both hops. The kernel determines whether MTR receives this information. Switch to UDP or ICMP for intermediate hops if the TCP path shows `???`. MTR does not substitute a different protocol's route.
+- The requested ICMP or UDP size includes headers supplied by the kernel. UDP reserves two bytes for matching. TCP SYN sizes and data are kernel-controlled. `-a` requests a source address. Binding to a named device can be restricted by Android. Ordinary app sessions do not provide privileged marks, raw ICMP extensions or reliable SCTP support.
 
 ## Build in the app
 
-To build from the checkout in Termux instead, run:
+From a clean checkout in Termux, install the build tools. This route writes `mtr` and `mtr-packet` into `$PREFIX/bin` with mode `0755`. Avoid overwriting files managed by an installed package.
 
 ```sh
-pkg install clang make autoconf automake pkg-config ncurses
+pkg install git clang make autoconf automake pkg-config ncurses
+git clone --branch wsl1-termux https://github.com/qygh/mtr.git
+cd mtr
 sh packaging/termux/build.sh -j2
-```
-
-The script installs `mtr` and `mtr-packet` into `$PREFIX/bin` with mode `0755`. It explicitly sets a runpath to `$PREFIX/lib` for ncurses.
-
-## Cross-build the package on Linux
-
-The validated builds used Android NDK r27d targeting API 24 and the official Termux `ncurses` and `ncurses-ui-libs` packages for the target architecture. Both Termux dependencies were version `6.6.20260307+really6.5.20250830`. API 24 is the compile target. Runtime coverage is listed in the [validation record](portability.md#validation-record). [Android NDK downloads](https://developer.android.com/ndk/downloads) · [Termux ncurses packages](https://packages.termux.dev/apt/termux-main/pool/main/n/ncurses/)
-
-Install the Linux build prerequisites from the [regression commands](portability.md#linux-regression-commands) and `dpkg-deb`. From a clean source checkout on x86-64 Linux, set `ANDROID_NDK_HOME` to the unpacked NDK directory. Set `NCURSES_DEB` and `NCURSES_UI_LIBS_DEB` to the absolute paths of the matching Termux packages. The example builds `aarch64`. For x86-64 use `arch=x86_64` and the x86-64 dependencies.
-
-```sh
-set -eu
-arch=aarch64
-src=$PWD
-work=$(mktemp -d)
-build="$work/build"
-deps="$work/termux-deps"
-prefix=/data/data/com.termux/files/usr
-tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-triple="$arch-linux-android"
-libs="$deps$prefix/lib"
-
-mkdir -p "$build" "$deps"
-dpkg-deb -x "$NCURSES_DEB" "$deps"
-dpkg-deb -x "$NCURSES_UI_LIBS_DEB" "$deps"
-./bootstrap.sh
-(
-    cd "$build"
-    CC="$tools/${triple}24-clang" AR="$tools/llvm-ar" RANLIB="$tools/llvm-ranlib" \
-    CPPFLAGS="-I$deps$prefix/include" \
-    LDFLAGS="-L$libs -Wl,-rpath,$prefix/lib -Wl,-z,max-page-size=16384" \
-    PKG_CONFIG_LIBDIR="$libs/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$deps" \
-    "$src/configure" --build=x86_64-pc-linux-gnu --host="$triple" \
-        --prefix="$prefix" --without-gtk --without-ipinfo --without-jansson
-    make -j2 mtr mtr-packet
-)
-sh packaging/termux/package.sh "$build" "$arch" "mtr-rootless-$arch.deb"
-```
-
-Check the package contents with `dpkg-deb -c`. Debian's host `dpkg-deb` can warn about the underscore in `x86_64`. Keep the Termux spelling because it needs to match the app's `dpkg --print-architecture`. Use the NDK's `llvm-readelf -l -d` on both executables to check the Android interpreter, dependency names, runpath, and load segment alignment. The link flag requests 16 KiB segment alignment. Validate on a 16 KiB guest or device before claiming runtime support for that page size.
-
-## Acceptance in an emulator or on a device
-
-For emulator coverage, use an Android SDK system image that matches the package. The validated default images were `system-images;android-29;default;arm64-v8a` (revision 8) and `system-images;android-30;default;x86_64` (revision 10). The APK was Termux 0.118.3 from the official release, with ABI `arm64-v8a` or `x86_64` as appropriate. [Termux release](https://github.com/termux/termux-app/releases/tag/v0.118.3)
-
-Install the matching `.deb` from inside the app. Keep SELinux enforcing. Run the test in an ordinary Termux terminal so it exercises Android's app sandbox. The smoke script checks for a non-root app user and zero effective capabilities, confirms IPv4 and IPv6 UDP destination replies, and exercises ICMP loopback when the helper advertises support. For an acceptance run, verify that both ICMP tests report replies.
-
-```sh
+mtr -vv
 sh test/termux-smoke.sh
 ```
 
-Use a dual-stack two-hop fixture with a forwarding router and a destination. The emulator tests used two Linux network namespaces in the Android guest. One virtual Ethernet pair joined the guest to the router namespace and another joined the router to the destination namespace. Give each link its own subnet from the documentation address ranges. Enable IPv4 and IPv6 forwarding in the router namespace and set the peer's default routes through the router. After Android's network service starts, add destination-specific routing rules in the guest for both test addresses, using a dedicated table with a link route to the router and a host route via it. Keep the fixture isolated from the public network and the emulator's privileged setup outside the Termux test session.
+The script enables IP information and sets the ncurses runpath to `$PREFIX/lib`. The terminal builds omit GTK and Jansson.
 
-Set `target4` and `target6` to the fixture's destination addresses and run:
+## Cross-build the package on Linux
+
+Install the [Linux prerequisites](portability.md#linux-regression-commands), `curl`, `dpkg-deb` and [Android NDK r27d](https://developer.android.com/ndk/downloads) on an x86-64 host. Start from an unconfigured source checkout or the prepared release tarball. Set the NDK path and run the release builder.
 
 ```sh
-mtr -4 -n -r -c 3 "$target4"
-mtr -4 -n -u -r -c 3 "$target4"
-mtr -6 -n -r -c 3 "$target6"
-mtr -6 -n -u -r -c 3 "$target6"
-mtr -4 -n "$target4"
+export ANDROID_NDK_HOME=/absolute/path/to/android-ndk-r27d
+bash packaging/termux/build-packages.sh "$PWD/packages"
 ```
 
-All four reports should show the router at hop one and the destination at hop two. The interactive display should update and exit with `q`. The smoke script also accepts the two destinations as positional arguments to check the first UDP hop. Record the architecture, Android and Termux versions, tested package revision, and pass or fail outcomes in the validation record. Keep raw output and any user-supplied addresses out of Git.
+The script downloads the target architecture's `ncurses` and `ncurses-ui-libs` packages from the Termux repository and verifies the pinned hashes in `packaging/release/termux.sha256`. It builds for Android API 24, checks features, runpaths and 16 KiB ELF alignment, and writes both `.deb` files plus two test-only resolver libraries. The resolver libraries stay out of releases. Debian's host tools can warn about the underscore in `x86_64`. The package must match the app's `dpkg --print-architecture`.
+
+For a single package, point `ncurses_deb` and `ui_deb` to the matching Termux packages and run the following from the same clean source.
+
+```sh
+arch=aarch64
+sh packaging/termux/cross-build.sh "$arch" "$ncurses_deb" "$ui_deb" "$PWD/mtr-rootless-$arch.deb"
+dpkg-deb -c "./mtr-rootless-$arch.deb"
+```
+
+API 24 is the compilation target. Runtime coverage is listed in the [validation record](portability.md#validation-record). A load-segment alignment check alone cannot establish support on 16 KiB devices.
+
+## Acceptance
+
+Run `sh test/termux-smoke.sh` inside a regular app session. It checks the process identity and capabilities, IP information build options and both address families. With two controlled routed destinations as arguments it also checks the first UDP and TCP hop.
+
+For the automated x86-64 test, provide KVM, `ANDROID_HOME`, the Android SDK command-line tools, platform tools, emulator and `system-images;android-34;default;x86_64`. Run `bash test/termux-emulator.sh "$PWD/packages"` from the checkout. The script creates and removes a disposable virtual device, verifies the official [Termux 0.118.3 APK](https://github.com/termux/termux-app/releases/tag/v0.118.3), and launches the test from the app's interactive shell. It checks SELinux enforcement from the host and the app domain and zero capabilities from inside Termux.
+
+The privileged lab script `test/android-route.sh` runs only inside a fresh userdebug emulator. It builds two isolated namespaces, a router and a peer, joined by virtual Ethernet. Only the documentation destinations use the test routing table. Termux itself runs unprivileged. The app test `test/termux-acceptance.sh` installs the package, tests IP information using the local resolver fixture, checks both hops for ICMP, UDP and TCP with both default and selected ports, and exercises curses.
+
+For an older ARM64 emulator, use an ARM64 system image, the official ARM64 APK and the matching package and resolver. The app-side test accepts `--legacy-tcp` to require only destination arrival for TCP on a known older kernel. It still requires both hops for ICMP and UDP. Record the kernel, ABI, app version and coverage without storing device logs or user-supplied addresses.
