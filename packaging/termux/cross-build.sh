@@ -35,6 +35,7 @@ fi
 (
     cd "$work/build"
     CC="$tools/${triple}24-clang" AR="$tools/llvm-ar" RANLIB="$tools/llvm-ranlib" \
+    CFLAGS="-O2 -g0 -Wall" \
     CPPFLAGS="-I$work/deps$prefix/include" \
     LDFLAGS="-L$libs -Wl,-rpath,$prefix/lib -Wl,-z,max-page-size=16384" \
     PKG_CONFIG_LIBDIR="$libs/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$work/deps" \
@@ -43,5 +44,12 @@ fi
     make -j2 mtr mtr-packet
     grep -q '^#define HAVE_IPINFO 1' config.h
     grep -q '^#define HAVE_CURSES 1' config.h
+    grep -q '^#define ENABLE_IPV6 1' config.h
+    "$tools/llvm-strip" --strip-unneeded mtr mtr-packet
+    for program in mtr mtr-packet; do
+        "$tools/llvm-readelf" -lW "$program" |
+            awk '/^  LOAD / {n++; if ($NF != "0x4000") bad=1} END {exit !n || bad}'
+        "$tools/llvm-readelf" -d "$program" | grep -F "$prefix/lib"
+    done
 )
 sh "$src/packaging/termux/package.sh" "$work/build" "$arch" "$4"

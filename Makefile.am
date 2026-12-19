@@ -6,6 +6,7 @@ EXTRA_DIST = \
 	docs/termux-rootless.md \
 	docs/wsl1-native-helper.md \
 	packaging/termux/build.sh \
+	packaging/termux/build-packages.sh \
 	packaging/termux/cross-build.sh \
 	packaging/termux/package.sh \
 	packaging/win32/build.cmd \
@@ -44,6 +45,9 @@ TEST_FILES = \
 	test/unprivileged-udp.c \
 	test/unprivileged-udp.py \
 	test/termux-smoke.sh \
+	test/termux-acceptance.sh \
+	test/termux-emulator.sh \
+	test/android-route.sh \
 	test/win32-packet.py \
 	test/wsl1.sh \
 	test/wsl1.ps1 \

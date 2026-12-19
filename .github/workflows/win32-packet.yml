@@ -1,10 +1,33 @@
-name: Native Windows packet helper
+name: WSL1 and Termux builds
 on: [push, pull_request]
 
 permissions:
   contents: read
 
 jobs:
+  termux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Android cross compiler and test system image
+        run: |
+          sdkmanager 'ndk;27.3.13750724' 'system-images;android-34;default;x86_64'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+      - name: Build both unprivileged packages
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          bash packaging/termux/build-packages.sh packages
+      - name: Exercise the x86-64 package in a real Termux app
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          bash test/termux-emulator.sh packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-packages
+          path: packages/*.deb
+
   frontend:
     runs-on: ubuntu-24.04
     steps:
