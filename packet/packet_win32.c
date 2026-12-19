@@ -22,8 +22,12 @@
 #include <string.h>
 
 #include "cmdparse.h"
+#include "probe_limits.h"
 
 /* Some MinGW versions lack these definitions from ws2def.h/ws2ipdef.h. */
+#ifndef SIO_UDP_NETRESET
+#define SIO_UDP_NETRESET _WSAIOW(IOC_VENDOR, 15)
+#endif
 #ifndef IP_RECVERR
 #define IP_RECVERR 75
 #define IPV6_RECVERR 75
@@ -50,15 +54,11 @@ struct udp_icmp_info {
 #error This helper targets Windows x64.
 #endif
 
-/*  Keep these limits aligned with packet/command.h and packet/probe.h.  */
 enum {
     COMMAND_SIZE = 4096,
-    MAX_PACKET_SIZE = 9000,
-    MAX_PROBES = 10240,
     IPV4_ICMP_HEADER_SIZE = 28,
     IPV6_ICMP_HEADER_SIZE = 48,
-    IPV6_REPLY_ADDRESS_OFFSET = sizeof(USHORT) + sizeof(ULONG),
-    FIRST_PORT = 33434
+    IPV6_REPLY_ADDRESS_OFFSET = sizeof(USHORT) + sizeof(ULONG)
 };
 
 struct transports {
@@ -154,8 +154,15 @@ static int set_number(SOCKET fd, int level, int option, DWORD value)
 
 static int enable_socket_errors(SOCKET fd, int family, int protocol)
 {
+    DWORD size;
+    BOOL enable = TRUE;
+
     if (protocol == IPPROTO_TCP) {
         return set_number(fd, IPPROTO_TCP, TCP_FAIL_CONNECT_ON_ICMP_ERROR, TRUE);
+    }
+    if (WSAIoctl(fd, SIO_UDP_NETRESET, &enable, sizeof(enable),
+                 NULL, 0, &size, NULL, NULL)) {
+        return SOCKET_ERROR;
     }
     return family == AF_INET ? set_number(fd, IPPROTO_IP, IP_RECVERR, TRUE) :
                                set_number(fd, IPPROTO_IPV6, IPV6_RECVERR, TRUE);
@@ -310,7 +317,7 @@ static bool parse_probe(const struct command_t *command, struct probe_params *pa
         } else if (!strcmp(name, COMMAND_ARG_TOS) && number >= 0 && number <= 255) {
             params->tos = number;
         } else if (!strcmp(name, COMMAND_ARG_SIZE) && number >= 0 &&
-                   number <= MAX_PACKET_SIZE) {
+                   number <= PACKET_BUFFER_SIZE) {
             params->size = number;
         } else if (!strcmp(name, COMMAND_ARG_BIT_PATTERN)) {
             /*  MTR encodes randomized bytes as signed integers.  */
@@ -588,7 +595,7 @@ static bool read_udp_error(struct probe *probe)
     LPFN_WSARECVMSG receive = ipv6 ? probe->helper->v6.udp : probe->helper->v4.udp;
     SOCKADDR_INET sender = {0};
     WSAMSG msg = {0};
-    char payload[MAX_PACKET_SIZE];
+    char payload[PACKET_BUFFER_SIZE];
     WSABUF data = { sizeof(payload), payload };
     union {
         WSACMSGHDR align;
@@ -606,10 +613,13 @@ static bool read_udp_error(struct probe *probe)
        delivers ICMP errors as ancillary data on the normal receive path. */
     if (receive(probe->fd, &msg, &received, NULL, NULL) == SOCKET_ERROR) {
         int error = WSAGetLastError();
-        if (error == WSAEWOULDBLOCK || error == WSAENETRESET) {
+        if (error == WSAEWOULDBLOCK) {
             return false;
         }
-        if (error == WSAECONNRESET) {
+        if (error == WSAENETRESET) {
+            /* The sender is returned even when WSARecvMsg reports a reset. */
+            report_socket_address(probe, "ttl-expired", &sender);
+        } else if (error == WSAECONNRESET) {
             /* Winsock maps port-unreachable on a connected UDP socket to reset. */
             report_socket_address(probe, "reply", &probe->destination);
         } else {
@@ -695,7 +705,7 @@ static VOID CALLBACK on_socket_ready(
 static USHORT next_port(USHORT *counter)
 {
     USHORT port = *counter;
-    *counter = port == USHRT_MAX ? FIRST_PORT : (USHORT)(port + 1);
+    *counter = port == USHRT_MAX ? MTR_FIRST_PORT : (USHORT)(port + 1);
     return port;
 }
 
@@ -976,7 +986,7 @@ int main(void)
     helper.icmp6 = Icmp6CreateFile();
     helper.v4 = check_transports(AF_INET);
     helper.v6 = check_transports(AF_INET6);
-    helper.next_udp = FIRST_PORT;
+    helper.next_udp = MTR_FIRST_PORT;
     QueryPerformanceFrequency(&helper.frequency);
     if (!supports_family(&helper, AF_INET) && !supports_family(&helper, AF_INET6)) {
         fprintf(stderr, "mtr-packet-win32: no supported probe transport\n");

@@ -64,6 +64,39 @@ class TestUnprivilegedUdp(unittest.TestCase):
         self.assertEqual(result.stdout, '')
         self.assertIn('Failure to open IPv4 sockets', result.stderr)
 
+    def test_tcp_without_icmp(self):
+        for version, family, address in [(4, socket.AF_INET, '127.0.0.1'),
+                                          (6, socket.AF_INET6, '::1')]:
+            with self.subTest(version=version):
+                self.assertEqual(self.run_helper(
+                    f'1 check-support feature tcp ip-version {version}',
+                ), ['1 feature-support support ok'])
+                with socket.socket(family, socket.SOCK_STREAM) as listener:
+                    listener.bind((address, 0))
+                    listener.listen(1)
+                    listener.settimeout(2)
+                    port = listener.getsockname()[1]
+                    cmd = f'1 send-probe ip-{version} {address} protocol tcp port {port} timeout 2'
+                    expected = rf'^1 reply ip-{version} {address} round-trip-time \d+$'
+                    self.assertRegex(self.run_helper(cmd)[0], expected)
+                    listener.accept()[0].close()
+                # Refused connections count too.
+                self.assertRegex(self.run_helper(cmd)[0], expected)
+
+    def test_datagram_size_includes_headers(self):
+        for version, family, address, size in [(4, socket.AF_INET, '127.0.0.1', 52),
+                                                (6, socket.AF_INET6, '::1', 32)]:
+            with self.subTest(version=version), socket.socket(family, socket.SOCK_DGRAM) as listener:
+                listener.bind((address, 0))
+                listener.settimeout(2)
+                port = listener.getsockname()[1]
+                cmd = f'1 send-probe ip-{version} {address} protocol udp port {port} timeout 1'
+                self.assertEqual(self.run_helper(cmd + ' size 80 bit-pattern 42'), ['1 no-reply'])
+                data = listener.recv(512)
+                self.assertEqual(len(data), size)
+                # MTR reserves the first two bytes for the probe sequence.
+                self.assertEqual(data[2:], b'*' * (size - 2))
+
     def test_hop_and_destination(self):
         port = self.closed_port(socket.AF_INET, '127.0.0.1')
         command = f'1 send-probe ip-4 127.0.0.1 protocol udp port {port}'

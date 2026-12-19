@@ -208,7 +208,7 @@ void handle_error_queue_packet(
     }
 
     probe = find_probe(net_state, protocol, id, sequence);
-    if (probe == NULL || probe->platform.datagram_protocol != protocol ||
+    if (probe == NULL || probe->platform.queue_protocol != protocol ||
         probe->remote_addr.ss_family != destination->ss_family ||
         memcmp(sockaddr_addr_offset(&probe->remote_addr),
                sockaddr_addr_offset(destination),

@@ -465,18 +465,24 @@ int open_stream_socket(
     struct sockaddr_storage dest_port_addr;
     struct sockaddr_storage src_port_addr;
 
-    if (param->ip_version == 6) {
-        stream_socket = socket(AF_INET6, SOCK_STREAM, protocol);
-        addr_len = sizeof(struct sockaddr_in6);
-    } else if (param->ip_version == 4) {
-        stream_socket = socket(AF_INET, SOCK_STREAM, protocol);
-        addr_len = sizeof(struct sockaddr_in);
-    } else {
-        errno = EINVAL;
-        return -1;
+    int family = dest_sockaddr->ss_family;
+    addr_len = sockaddr_size(dest_sockaddr);
+#ifdef HAVE_LINUX_ERRQUEUE_H
+    if (protocol == IPPROTO_TCP && (family == AF_INET ?
+        net_state->platform.ip4_tcp_queue : net_state->platform.ip6_tcp_queue)) {
+        stream_socket = open_error_queue_socket(family, protocol);
+    } else
+#endif
+    {
+        stream_socket = socket(family, SOCK_STREAM, protocol);
     }
 
     if (stream_socket == -1) {
+        return -1;
+    }
+    if (stream_socket >= FD_SETSIZE) {
+        close(stream_socket);
+        errno = EMFILE;
         return -1;
     }
 
@@ -523,19 +529,15 @@ int open_stream_socket(
     return stream_socket;
 }
 
-/*
-    Determine the size of the constructed packet based on the packet
-    parameters.  This is the amount of space the packet *we* construct
-    uses, and doesn't include any headers the operating system tacks
-    onto the packet.  (Such as the IPv6 header on non-Linux operating
-    systems.)
-*/
+/* The requested size includes the IP header and, for datagram UDP,
+   the UDP header, both of which the kernel supplies. */
 static
 int compute_packet_size(
     const struct net_state_t *net_state,
     const struct probe_param_t *param)
 {
-    int packet_size = 0;
+    int omitted, minimum;
+    bool raw;
 
     if (param->protocol == IPPROTO_TCP) {
         return 0;
@@ -545,52 +547,33 @@ int compute_packet_size(
         return 0;
     }
 #endif
-
-    /*  Start by determining the full size, including omitted headers  */
-    if (param->ip_version == 6) {
-        if (net_state->platform.ip6_socket_raw) {
-            packet_size += sizeof(struct IP6Header);
-        }
-    } else if (param->ip_version == 4) {
-        if (net_state->platform.ip4_socket_raw) {
-            packet_size += sizeof(struct IPHeader);
-        }
+    if (param->ip_version == 4) {
+        omitted = sizeof(struct IPHeader);
+        raw = net_state->platform.ip4_socket_raw;
+    } else if (param->ip_version == 6) {
+        omitted = sizeof(struct IP6Header);
+        raw = net_state->platform.ip6_socket_raw;
     } else {
         errno = EINVAL;
         return -1;
     }
 
     if (param->protocol == IPPROTO_ICMP) {
-        packet_size += sizeof(struct ICMPHeader);
+        minimum = sizeof(struct ICMPHeader);
     } else if (param->protocol == IPPROTO_UDP) {
-        if (param->ip_version == 4 ? net_state->platform.ip4_socket_raw :
-                                     net_state->platform.ip6_socket_raw) {
-            packet_size += sizeof(struct UDPHeader) + sizeof(int);
+        if (raw) {
+            /* Allow space to adjust the UDP checksum for fixed ports. */
+            minimum = sizeof(struct UDPHeader) + sizeof(int);
         } else {
-            packet_size += sizeof(uint16_t);
+            omitted += sizeof(struct UDPHeader);
+            minimum = sizeof(uint16_t);  /* probe sequence */
         }
     } else {
         errno = EINVAL;
         return -1;
     }
-
-    /*
-       If the requested size from send-probe is greater, extend the
-       packet size.
-     */
-    if (param->packet_size > packet_size) {
-        packet_size = param->packet_size;
-    }
-
-    /*
-       Since we don't explicitly construct the IPv6 header, we
-       need to account for it in our transmitted size.
-     */
-    if (param->ip_version == 6 && net_state->platform.ip6_socket_raw) {
-        packet_size -= sizeof(struct IP6Header);
-    }
-
-    return packet_size;
+    return param->packet_size > omitted + minimum ?
+           param->packet_size - omitted : minimum;
 }
 
 /*  Construct a packet for an IPv4 probe  */

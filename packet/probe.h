@@ -20,6 +20,7 @@
 #define PROBE_H
 
 #include "platform.h"
+#include "probe_limits.h"
 
 #include <netinet/in.h>
 #include <stdbool.h>
@@ -34,11 +35,6 @@
 #else
 #include "probe_unix.h"
 #endif
-
-#define MAX_PROBES 10240
-
-/*  Use the "jumbo" frame size as the max packet size  */
-#define PACKET_BUFFER_SIZE 9000
 
 /*  Parameters for sending a new probe  */
 struct probe_param_t {

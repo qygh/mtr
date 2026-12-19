@@ -37,7 +37,7 @@ def inspect_socket(sock, flags):
     error = dll.WSAGetLastError() if result else 0
     if error and not any(control.raw) and not any(name.raw):
         return str(error)
-    return (f'{error}/{msg.flags:#x} sa={name.raw[:2].hex()} '
+    return (f'{error}/{msg.flags:#x} sa={name.raw[:28].hex()} '
             f'bytes={count.value} cmsg={msg.control.length}/{control.raw[:32].hex()}')
 
 
@@ -71,6 +71,7 @@ def diagnose(version, family, address, make_icmp):
                         probe.sendto(b'test', target)
                     if ttl:
                         data, peer = listener.recvfrom(256)
+                        router.bind(('127.0.0.2' if version == 4 else address, 0))
                         router.sendto(make_icmp(version, peer[1], target[1], data), (address, 0))
                     time.sleep(0.10)
                     ready = select.select([probe], [], [probe], 0)

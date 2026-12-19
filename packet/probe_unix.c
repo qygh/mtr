@@ -44,7 +44,8 @@
 
 #ifdef HAVE_LINUX_ERRQUEUE_H
 static bool receive_error_queue(
-    struct net_state_t *net_state, int fd, int family, int protocol);
+    struct net_state_t *net_state, int fd, int family, int protocol,
+    struct probe_t *stream);
 #endif
 
 /*  Send an already constructed probe through its selected socket.  */
@@ -87,7 +88,7 @@ int send_packet(
            A shared datagram socket can return an earlier probe's queued
            error on sendto().  Retry once if there was an error to drain.
         */
-        if (receive_error_queue(net_state, fd, dst.ss_family, param->protocol)) {
+        if (receive_error_queue(net_state, fd, dst.ss_family, param->protocol, NULL)) {
             sent = sendto(fd, packet, packet_size, 0,
                           (struct sockaddr *)&dst, sockaddr_size(&dst));
         } else {
@@ -262,11 +263,11 @@ int open_ip4_sockets_raw(
 }
 
 #ifdef HAVE_LINUX_ERRQUEUE_H
-/*  A datagram transport needs the error queue to receive hop replies.  */
-static
+/*  Without a raw ICMP listener, the sending socket must report hop errors.  */
 int open_error_queue_socket(int family, int protocol)
 {
-    int fd = socket(family, SOCK_DGRAM, protocol);
+    int type = protocol == IPPROTO_TCP ? SOCK_STREAM : SOCK_DGRAM;
+    int fd = socket(family, type, protocol);
     int level = family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
     int option = family == AF_INET ? IP_RECVERR : IPV6_RECVERR;
     int enable = 1;
@@ -298,6 +299,17 @@ int open_error_queue_socket(int family, int protocol)
     close(fd);
     errno = saved_errno;
     return -1;
+}
+
+static bool tcp_queue_available(int family)
+{
+    int fd = open_error_queue_socket(family, IPPROTO_TCP);
+
+    if (fd < 0) {
+        return false;
+    }
+    close(fd);
+    return true;
 }
 #endif
 
@@ -364,7 +376,9 @@ void init_net_state_privileged(
             open_error_queue_socket(AF_INET, IPPROTO_ICMP);
         net_state->platform.ip4_txrx_udp_socket =
             open_error_queue_socket(AF_INET, IPPROTO_UDP);
+        net_state->platform.ip4_tcp_queue = tcp_queue_available(AF_INET);
         net_state->platform.ip4_present =
+            net_state->platform.ip4_tcp_queue ||
             net_state->platform.ip4_txrx_icmp_socket >= 0 ||
             net_state->platform.ip4_txrx_udp_socket >= 0;
 #endif
@@ -376,7 +390,9 @@ void init_net_state_privileged(
             open_error_queue_socket(AF_INET6, IPPROTO_ICMPV6);
         net_state->platform.ip6_txrx_udp_socket =
             open_error_queue_socket(AF_INET6, IPPROTO_UDP);
+        net_state->platform.ip6_tcp_queue = tcp_queue_available(AF_INET6);
         net_state->platform.ip6_present =
+            net_state->platform.ip6_tcp_queue ||
             net_state->platform.ip6_txrx_icmp_socket >= 0 ||
             net_state->platform.ip6_txrx_udp_socket >= 0;
 #endif
@@ -482,7 +498,10 @@ bool is_protocol_supported(
     }
 
     if (protocol == IPPROTO_TCP) {
-        return true;
+        return ((ip_version == 0 || ip_version == 4) &&
+                (net_state->platform.ip4_socket_raw || net_state->platform.ip4_tcp_queue)) ||
+               ((ip_version == 0 || ip_version == 6) &&
+                (net_state->platform.ip6_socket_raw || net_state->platform.ip6_tcp_queue));
     }
 #ifdef IPPROTO_SCTP
     if (protocol == IPPROTO_SCTP) {
@@ -514,6 +533,8 @@ void report_packet_error(
         printf("%d address-in-use\n", command_token);
     } else if (errno == EADDRNOTAVAIL) {
         printf("%d address-not-available\n", command_token);
+    } else if (errno == EMFILE || errno == ENFILE) {
+        printf("%d probes-exhausted\n", command_token);
     } else if (errno == ETIMEDOUT) {
         printf("%d wait-tcp-respone-timeout\n", command_token);
     } else {
@@ -615,9 +636,12 @@ void send_probe(
         }
 
         if (!raw) {
-            probe->platform.datagram_protocol = param->protocol;
+            probe->platform.queue_protocol = param->protocol;
             probe->platform.udp_fixed_dest_port = param->dest_port != 0;
         }
+    } else if (param->protocol == IPPROTO_TCP && (param->ip_version == 4 ?
+               net_state->platform.ip4_tcp_queue : net_state->platform.ip6_tcp_queue)) {
+        probe->platform.queue_protocol = IPPROTO_TCP;
     }
 
     probe->platform.timeout_time = probe->platform.departure_time;
@@ -696,15 +720,11 @@ bool same_ip_address(
     The error queue provides the original destination in msg_name and the
     router or destination that sent the ICMP error in the control message.
 */
-static
-void handle_queued_error(
-    struct net_state_t *net_state,
+static int decode_queued_error(
     struct msghdr *msg,
     int family,
     int protocol,
-    const void *payload,
-    size_t length,
-    struct timeval *timestamp)
+    struct sockaddr_storage *offender)
 {
     const struct sockaddr_storage *destination = msg->msg_name;
     size_t address_size = family == AF_INET ? sizeof(struct sockaddr_in) :
@@ -719,13 +739,12 @@ void handle_queued_error(
 
     if (msg->msg_flags & MSG_CTRUNC || msg->msg_namelen < address_size ||
         destination->ss_family != family) {
-        return;
+        return -1;
     }
 
     for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(msg); cmsg != NULL;
          cmsg = CMSG_NXTHDR(msg, cmsg)) {
         const struct sock_extended_err *extended_error;
-        struct sockaddr_storage offender = {0};
         int result;
 
         if (cmsg->cmsg_level != level || cmsg->cmsg_type != option ||
@@ -738,8 +757,8 @@ void handle_queued_error(
             continue;
         }
 
-        memcpy(&offender, SO_EE_OFFENDER(extended_error), address_size);
-        if (offender.ss_family != family) {
+        memcpy(offender, SO_EE_OFFENDER(extended_error), address_size);
+        if (offender->ss_family != family) {
             continue;
         }
 
@@ -749,28 +768,51 @@ void handle_queued_error(
             result = ICMP_DEST_UNREACH;
             if (protocol == IPPROTO_UDP &&
                 extended_error->ee_code == port_unreachable &&
-                same_ip_address(destination, &offender)) {
+                same_ip_address(destination, offender)) {
                 result = ICMP_ECHOREPLY;
             }
         } else {
             continue;
         }
 
-        handle_error_queue_packet(net_state, destination, &offender, result,
-                                  protocol, payload, length, timestamp);
-        return;
+        return result;
     }
+    return -1;
+}
+
+/*
+   A TCP error belongs to one connect socket. Linux includes the quoted
+   TCP header, even when the router returned just its first eight bytes.
+   Verify both ports and the original destination before using the sender.
+ */
+static bool matches_tcp_probe(const struct probe_t *probe,
+                              const struct sockaddr_storage *destination,
+                              const void *packet, size_t length)
+{
+    uint16_t ports[2];
+
+    if (length < sizeof(ports) ||
+        !same_ip_address(destination, &probe->remote_addr)) {
+        return false;
+    }
+    memcpy(ports, packet, sizeof(ports));
+    return ports[0] == *sockaddr_port_offset(&probe->local_addr) &&
+           ports[1] == *sockaddr_port_offset(&probe->remote_addr) &&
+           ports[1] == *sockaddr_port_offset(destination);
 }
 
 static
 bool receive_error_queue(
-    struct net_state_t *net_state, int fd, int family, int protocol)
+    struct net_state_t *net_state, int fd, int family, int protocol,
+    struct probe_t *stream)
 {
     bool drained = false;
 
     while (true) {
         char packet[PACKET_BUFFER_SIZE];
         struct sockaddr_storage destination;
+        struct sockaddr_storage offender = {0};
+        int result;
         struct timeval timestamp;
         struct iovec iov = { .iov_base = packet, .iov_len = sizeof(packet) };
         union {
@@ -799,8 +841,22 @@ bool receive_error_queue(
         if (gettimeofday(&timestamp, NULL)) {
             error(EXIT_FAILURE, errno, "gettimeofday failure");
         }
-        handle_queued_error(net_state, &msg, family, protocol, packet, length,
-                            &timestamp);
+        result = decode_queued_error(&msg, family, protocol, &offender);
+        if (stream) {
+            if (result >= 0 && matches_tcp_probe(stream, &destination, packet, length)) {
+                receive_probe(net_state, stream, result, &offender, &timestamp, 0, NULL);
+            } else {
+                /* Reading a queued error can clear SO_ERROR. Never count
+                   an unidentifiable failure as a successful connection. */
+                printf("%d no-reply\n", stream->token);
+                free_probe(net_state, stream);
+            }
+            return true;
+        }
+        if (result >= 0) {
+            handle_error_queue_packet(net_state, &destination, &offender, result,
+                                      protocol, packet, length, &timestamp);
+        }
     }
 }
 #endif
@@ -829,7 +885,7 @@ void receive_replies_from_recv_socket(
 
 #ifdef HAVE_LINUX_ERRQUEUE_H
         if (datagram_protocol) {
-            receive_error_queue(net_state, fd, family, datagram_protocol);
+            receive_error_queue(net_state, fd, family, datagram_protocol, NULL);
         }
 #endif
         length = recvfrom(fd, packet, sizeof(packet), 0,
@@ -896,6 +952,15 @@ void receive_replies_from_probe_socket(
         return;
     }
 
+#ifdef HAVE_LINUX_ERRQUEUE_H
+    /* Read the router address before SO_ERROR consumes the connect error. */
+    if (probe->platform.queue_protocol == IPPROTO_TCP &&
+        receive_error_queue(net_state, probe_socket, probe->remote_addr.ss_family,
+                            IPPROTO_TCP, probe)) {
+        return;
+    }
+#endif
+
     if (getsockopt(probe_socket, SOL_SOCKET, SO_ERROR, &err, &err_length)) {
         error(EXIT_FAILURE, errno, "probe socket SO_ERROR");
     }
@@ -907,6 +972,11 @@ void receive_replies_from_probe_socket(
     if (!err || err == ECONNREFUSED) {
         receive_probe(net_state, probe, ICMP_ECHOREPLY,
                       &probe->remote_addr, NULL, 0, NULL);
+    } else if (probe->platform.queue_protocol == IPPROTO_TCP &&
+               (err == EHOSTUNREACH || err == ETIMEDOUT)) {
+        /* Older kernels signal TTL expiry without the ICMP sender. */
+        printf("%d no-reply\n", probe->token);
+        free_probe(net_state, probe);
     } else {
         errno = err;
         report_packet_error(probe->token);

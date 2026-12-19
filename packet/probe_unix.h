@@ -25,7 +25,7 @@
 #endif
 
 /*  The range of local port numbers to use for probes  */
-#define MIN_PORT 33434
+#define MIN_PORT MTR_FIRST_PORT
 #define MAX_PORT 65535
 
 /*  We need to track the transmission and timeouts on Unix systems  */
@@ -33,8 +33,8 @@ struct probe_platform_t {
     /*  The socket for the outgoing connection  (used by TCP probes)  */
     int socket;
 
-    /*  Match queued datagram errors to the transport used for this probe.  */
-    int datagram_protocol;
+    /*  Transport whose socket owns this probe's ICMP error queue, or 0.  */
+    int queue_protocol;
     bool udp_fixed_dest_port;
 
     /*  The time at which the probe is considered lost  */
@@ -57,6 +57,10 @@ struct net_state_platform_t {
 
     /* true if ipv6 socket is raw socket */
     bool ip6_socket_raw;
+
+    /*  TCP connect sockets with readable error queues, without raw ICMP.  */
+    bool ip4_tcp_queue;
+    bool ip6_tcp_queue;
 
     /*  Send socket for ICMPv6 packets  */
     int icmp4_send_socket;
@@ -110,6 +114,10 @@ struct mpls_label_t;
 
 void set_socket_nonblocking(
     int socket);
+
+#ifdef HAVE_LINUX_ERRQUEUE_H
+int open_error_queue_socket(int family, int protocol);
+#endif
 
 void receive_probe(
     struct net_state_t *net_state,

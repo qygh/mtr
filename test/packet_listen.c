@@ -24,14 +24,13 @@
 #include <unistd.h>
 
 #include "packet/protocols.h"
-
-#define MAX_PACKET_SIZE 9000
+#include "packet/probe_limits.h"
 
 /*
     The first probe sent by mtr-packet will have this sequence number,
     so wait for an ICMP packet with this sequence ID.
 */
-#define SEQUENCE_NUM 33000
+#define SEQUENCE_NUM MTR_FIRST_PORT
 
 /*
     Check to see if the packet we've received is intended for this test
@@ -172,11 +171,11 @@ void loop_on_receive(
     int ip_version)
 {
     int packet_size;
-    char packet[MAX_PACKET_SIZE];
+    char packet[PACKET_BUFFER_SIZE];
 
     while (true) {
-        packet_size = recv(icmp_socket, packet, MAX_PACKET_SIZE, 0);
-        if (packet_size < -1) {
+        packet_size = recv(icmp_socket, packet, sizeof(packet), 0);
+        if (packet_size < 0) {
             perror("Failure during receive");
             exit(EXIT_FAILURE);
         }
