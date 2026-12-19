@@ -49,16 +49,18 @@ install -m 0755 mtr "$src/packaging/wsl1/mtr-wsl1" "$out/"
 if [[ ${2:-} == --test-image ]]; then
     # Only for the disposable WSL1 integration test. Never ship this rootfs.
     root=$work/root
-    mkdir -p "$root"/{bin,dev,etc,lib,lib64,mnt,proc,run,sys,tmp,root,home/tester,tests,usr/bin}
+    mkdir -p "$root"/{bin,dev,etc,lib,lib64,mnt/c,mnt/d,proc,run,sys,tmp,root,home/tester,tests,usr/bin}
     cp -a "$sys"/lib/x86_64-linux-gnu "$root/lib/"
     cp -a "$sys"/lib64/ld-linux-x86-64.so.2 "$root/lib64/"
     cp "$sys/bin/busybox" "$root/bin/"
-    for command in sh id grep cat awk readlink dirname uname; do
+    for command in sh id grep cat awk readlink dirname uname mount; do
         ln -s busybox "$root/bin/$command"
     done
     printf 'root:x:0:0:root:/root:/bin/sh\ntester:x:1000:1000:tester:/home/tester:/bin/sh\n' > "$root/etc/passwd"
     printf 'root:x:0:\ntester:x:1000:\n' > "$root/etc/group"
     printf 'hosts: files dns\npasswd: files\ngroup: files\n' > "$root/etc/nsswitch.conf"
+    printf '[automount]\nenabled=true\n[interop]\nenabled=true\n' > "$root/etc/wsl.conf"
+    touch "$root/etc/fstab"
     chmod 1777 "$root/tmp"
     cp "$src"/test/{wsl1,ipinfo}.sh "$root/tests/"
     $CC -fPIC -shared "$src/test/ipinfo-resolver.c" -o "$root/tests/resolver.so"
