@@ -20,9 +20,10 @@ for family in 4 6; do
             tcp) set -- -T -P 56110 -L 38000 ;;
         esac
         echo "IPv$family $transport"
-        # Windows can retry a reset SYN for over two seconds before
-        # reporting WSAECONNREFUSED. Keep the probe and the report open.
-        report=$(./mtr-wsl1 "-$family" -n -r -c 2 -m 1 -G 5 -Z 5 "$@" "$address")
+        # Allow time for providers that enforce SYN retransmission.
+        grace=2
+        if [ "$transport" = tcp ]; then grace=5; fi
+        report=$(./mtr-wsl1 "-$family" -n -r -c 2 -m 1 -G "$grace" -Z 5 "$@" "$address")
         printf '%s\n' "$report"
         printf '%s\n' "$report" | awk -v target="$address" \
             '$2==target && $3=="0.00%" && $4==2 {found=1} END {exit !found}'

@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <ws2tcpip.h>
 #include <mswsock.h>
+#include <mstcpip.h>
 #include <iphlpapi.h>
 #include <icmpapi.h>
 #include <winternl.h>
@@ -154,6 +155,15 @@ static int enable_socket_errors(SOCKET fd, int protocol)
     BOOL enable = TRUE;
 
     if (protocol == IPPROTO_TCP) {
+        /* One MTR sample should cause one SYN. In particular, Windows can
+           otherwise retry a refused connection for about two seconds.
+           A provider may deny this tuning without denying TCP tracing. */
+        TCP_INITIAL_RTO_PARAMETERS rto = {
+            TCP_INITIAL_RTO_UNSPECIFIED_RTT,
+            TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS
+        };
+        WSAIoctl(fd, SIO_TCP_INITIAL_RTO, &rto, sizeof(rto),
+                 NULL, 0, &size, NULL, NULL);
         return set_number(fd, IPPROTO_TCP, TCP_FAIL_CONNECT_ON_ICMP_ERROR, TRUE);
     }
     /* Request both TTL-expired and port-unreachable indications. */
