@@ -12,7 +12,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install the Android cross compiler and test system image
         run: |
-          sdkmanager 'ndk;27.3.13750724' 'system-images;android-34;default;x86_64'
+          tools=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -executable -print -quit)
+          echo "$(dirname "$tools")" >> "$GITHUB_PATH"
+          "$tools" 'emulator' 'ndk;27.3.13750724' 'system-images;android-34;default;x86_64'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
       - name: Build both unprivileged packages
         run: |
