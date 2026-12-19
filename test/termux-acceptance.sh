@@ -38,6 +38,19 @@ for family in 4 6; do
         awk -v addr="$router" '$1=="1.|--" && $2==addr && $3=="0.00%" && $4==2 {ok=1} END {exit !ok}' report
     done
 done
-timeout 60 script -q -e -c 'mtr -4 -u -n -t -c 2 -m 1 -G 1 127.0.0.1' curses.out >/dev/null
+echo 'Checking an interactive curses session'
+# Give the pseudo-terminal a defined size even during the app's first
+# launch, and keep the test independent of the user's login shell.
+export SHELL="$PREFIX/bin/bash" TERM=xterm-256color
+timeout 60 script -q -e -c 'stty rows 30 cols 120 && exec mtr -4 -u -n -t -c 2 -m 1 -G 1 127.0.0.1' \
+    curses.out </dev/null >/dev/null || {
+        status=$?
+        echo "Interactive check failed with status $status"
+        if [ -e curses.out ]; then
+            wc -c curses.out
+            head -c 400 curses.out | cat -v
+        fi
+        exit "$status"
+    }
 grep -aq 127.0.0.1 curses.out
 echo 'Termux acceptance passed'

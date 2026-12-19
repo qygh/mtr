@@ -53,8 +53,9 @@ tar -cf - -C check . |
 # Stage the script as the app UID. Let Termux bootstrap itself and run it
 # from the actual interactive shell (and its Android sandbox).
 guest shell -T "run-as com.termux sh -c 'set -C; cat > files/home/.bashrc'" <<'BOOT'
-if [ -t 0 ] && [ ! -f "$HOME/check/status" ]; then
+if [ -t 0 ] && [ ! -f "$HOME/check/started" ]; then
     cd "$HOME/check" || exit 1
+    touch started
     bash termux-acceptance.sh > result 2>&1
     echo "$?" > status
 fi
