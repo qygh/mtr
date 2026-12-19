@@ -153,6 +153,28 @@ class TestWin32Packet(unittest.TestCase):
                 for line in lines:
                     self.assertRegex(line, rf'^\d+ reply ip-{version} {address} round-trip-time \d+$')
 
+    def test_udp_shared_source_port(self):
+        for version, family, address in FAMILIES:
+            with self.subTest(version=version), socket.socket(family, socket.SOCK_DGRAM) as listener:
+                self.require_transport('udp', version)
+                listener.bind((address, 0))
+                listener.settimeout(2)
+                port = listener.getsockname()[1]
+                with socket.socket(family, socket.SOCK_DGRAM) as temporary:
+                    temporary.bind((address, 0))
+                    source = temporary.getsockname()[1]
+                    with socket.socket(family, socket.SOCK_DGRAM) as closed:
+                        closed.bind((address, 0))
+                        destination = closed.getsockname()[1]
+                cmd = f'send-probe ip-{version} {address} protocol udp local-port {source}'
+                # Keep the first socket bound until timeout. Then reuse the
+                # same source port to reach a closed destination port.
+                lines = self.run_helper(f'1 {cmd} port {port} timeout 1',
+                                        f'2 {cmd} port {destination} timeout 3')
+                self.assertEqual(listener.recvfrom(512)[1][1], source)
+                self.assertEqual(lines[0], '1 no-reply')
+                self.assertRegex(lines[1], rf'^2 reply ip-{version} {address} round-trip-time \d+$')
+
     def test_udp_payload_and_timeout(self):
         for version, family, address in FAMILIES:
             with self.subTest(version=version), socket.socket(family, socket.SOCK_DGRAM) as listener:
