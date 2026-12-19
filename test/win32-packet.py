@@ -15,7 +15,7 @@ class TestWin32Packet(unittest.TestCase):
             capture_output=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
-        self.assertEqual(result.stderr, b'')
+        self.assertEqual(result.stderr, b'', result.stderr.decode(errors='replace'))
         self.assertNotIn(b'\r', result.stdout)
         return result.stdout.decode('ascii').splitlines()
 

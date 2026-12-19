@@ -24,9 +24,6 @@
 #include "cmdparse.h"
 
 /* Some MinGW versions lack these definitions from ws2def.h/ws2ipdef.h. */
-#ifndef MSG_ERRQUEUE
-#define MSG_ERRQUEUE 0x1000
-#endif
 #ifndef IP_RECVERR
 #define IP_RECVERR 75
 #define IPV6_RECVERR 75
@@ -605,7 +602,8 @@ static bool read_udp_error(struct probe *probe)
     msg.dwBufferCount = 1;
     msg.Control.buf = control.bytes;
     msg.Control.len = sizeof(control.bytes);
-    msg.dwFlags = MSG_ERRQUEUE;
+    /* WSARecvMsg accepts only MSG_PEEK or zero on input. IP_RECVERR
+       delivers ICMP errors as ancillary data on the normal receive path. */
     if (receive(probe->fd, &msg, &received, NULL, NULL) == SOCKET_ERROR) {
         int error = WSAGetLastError();
         if (error == WSAEWOULDBLOCK || error == WSAENETRESET) {
@@ -687,15 +685,6 @@ static VOID CALLBACK on_socket_ready(
             return;
         }
     } else if (!read_udp_error(probe)) {
-        if (events.lNetworkEvents & FD_READ) {
-            char discard[1];
-            if (recv(probe->fd, discard, sizeof(discard), 0) == SOCKET_ERROR &&
-                WSAGetLastError() == WSAECONNRESET) {
-                report_socket_address(probe, "reply", &probe->destination);
-                release_probe(probe);
-                return;
-            }
-        }
         wait_for_socket(probe);
         return;
     }
