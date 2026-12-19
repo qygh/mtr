@@ -65,6 +65,7 @@ for n in {1..120}; do
     if guest shell run-as com.termux test -s files/home/check/status; then break; fi
     sleep 2
 done
-guest shell run-as com.termux cat files/home/check/result
-guest shell run-as com.termux cat files/home/check/result | tr -d '\000' | grep -q 'u:r:untrusted_app'
+guest shell run-as com.termux cat files/home/check/result | tr -d '\000' | tee result
+grep -q 'u:r:untrusted_app' result
+test "$(guest shell getenforce)" = Enforcing
 test "$(guest shell run-as com.termux cat files/home/check/status)" = 0
