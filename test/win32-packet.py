@@ -3,9 +3,38 @@
 """Exercise the native Windows helper over redirected streams."""
 
 import socket
+import struct
 import subprocess
 import sys
 import unittest
+
+
+def checksum(data):
+    if len(data) % 2:
+        data += b'\0'
+    total = sum(struct.unpack('!%dH' % (len(data) // 2), data))
+    while total >> 16:
+        total = (total & 65535) + (total >> 16)
+    return ~total & 65535
+
+
+def loopback_expiry(version, source_port, port, payload):
+    """Quote only our loopback listener's own datagram, as a router would."""
+    udp_size = len(payload) + 8
+    if version == 4:
+        addresses = socket.inet_pton(socket.AF_INET, '127.0.0.1') * 2
+        pseudo = addresses + struct.pack('!HH', socket.IPPROTO_UDP, udp_size)
+        ip = struct.pack('!BBHHHBBH', 0x45, 0, udp_size + 20, 0, 0, 1, socket.IPPROTO_UDP, 0)
+        ip = ip[:10] + struct.pack('!H', checksum(ip + addresses)) + addresses
+    else:
+        addresses = socket.inet_pton(socket.AF_INET6, '::1') * 2
+        pseudo = addresses + struct.pack('!II', udp_size, socket.IPPROTO_UDP)
+        ip = struct.pack('!IHBB', 6 << 28, udp_size, socket.IPPROTO_UDP, 1) + addresses
+    udp = struct.pack('!HHH', source_port, port, udp_size)
+    udp += struct.pack('!H', checksum(pseudo + udp + b'\0\0' + payload) or 65535)
+    icmp = struct.pack('!BBHI', 11 if version == 4 else 3, 0, 0, 0) + ip + udp + payload
+    pseudo = b'' if version == 4 else addresses + struct.pack('!II', len(icmp), socket.IPPROTO_ICMPV6)
+    return icmp[:2] + struct.pack('!H', checksum(pseudo + icmp)) + icmp[4:]
 
 
 class TestWin32Packet(unittest.TestCase):
@@ -148,6 +177,38 @@ class TestWin32Packet(unittest.TestCase):
                         listener.sendto(b'ordinary UDP data', peer)
                         output, errors = process.communicate(timeout=6)
                         self.assertEqual((output, errors, process.returncode), (b'9 no-reply\n', b'', 0))
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+
+    def test_udp_time_exceeded(self):
+        # Only the CI test fixture needs permission to synthesize loopback
+        # ICMP. The executable under test uses ordinary Winsock sockets.
+        for version, family, address in FAMILIES:
+            with self.subTest(version=version), socket.socket(family, socket.SOCK_DGRAM) as listener:
+                self.require_transport('udp', version)
+                protocol = socket.IPPROTO_ICMP if version == 4 else socket.IPPROTO_ICMPV6
+                try:
+                    router = socket.socket(family, socket.SOCK_RAW, protocol)
+                except PermissionError:
+                    self.skipTest('The test fixture needs a loopback ICMP sender')
+                with router, subprocess.Popen(HELPER, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                              stderr=subprocess.PIPE) as process:
+                    try:
+                        listener.bind((address, 0))
+                        listener.settimeout(4)
+                        port = listener.getsockname()[1]
+                        command = (f'10 send-probe ip-{version} {address} protocol udp '
+                                   f'port {port} ttl 1 timeout 3\n')
+                        process.stdin.write(command.encode('ascii'))
+                        process.stdin.flush()
+                        data, peer = listener.recvfrom(512)
+                        message = loopback_expiry(version, peer[1], port, data)
+                        router.sendto(message, (address, 0))
+                        output, errors = process.communicate(timeout=8)
+                        self.assertEqual((errors, process.returncode), (b'', 0))
+                        self.assertRegex(output.decode('ascii'),
+                                         rf'^10 ttl-expired ip-{version} {address} round-trip-time \d+\n$')
                     finally:
                         if process.poll() is None:
                             process.kill()
