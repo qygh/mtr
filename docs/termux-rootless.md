@@ -77,7 +77,7 @@ sh packaging/termux/cross-build.sh "$arch" "$ncurses_deb" "$ui_deb" "$PWD/mtr-ro
 dpkg-deb -c "./mtr-rootless-$arch.deb"
 ```
 
-API 24 is the compilation target. Runtime coverage is listed in the [validation record](portability.md#validation-record). A load-segment alignment check alone cannot establish support on 16 KiB devices.
+API 24 is the compilation target. Runtime coverage is listed in the [validation record](portability.md#validation-record). The released ARM64 binaries also passed on an isolated 16 KiB Linux kernel with Android 16 libraries. A complete Android app test on a 16 KiB device remains open.
 
 ## Acceptance
 
@@ -87,4 +87,4 @@ For the automated x86-64 test, provide KVM, `ANDROID_HOME`, the Android SDK comm
 
 The privileged lab script `test/android-route.sh` runs only inside a fresh userdebug emulator. It builds two isolated namespaces, a router and a peer, joined by virtual Ethernet. Only the documentation destinations use the test routing table. Termux itself runs unprivileged. The app test `test/termux-acceptance.sh` installs the package, tests IP information using the local resolver fixture, checks both hops for ICMP, UDP and TCP with both default and selected ports, and exercises curses.
 
-For an older ARM64 emulator, use an ARM64 system image, the official ARM64 APK and the matching package and resolver. The app-side test accepts `--legacy-tcp` to require only destination arrival for TCP on a known older kernel. It still requires both hops for ICMP and UDP. Record the kernel, ABI, app version and coverage without storing device logs or user-supplied addresses.
+For an older ARM64 emulator, use an ARM64 system image, the official ARM64 APK and the matching package and resolver. The app-side test accepts `--legacy-tcp` to require only destination arrival for TCP on a known older kernel. It still requires both hops for ICMP and UDP. See [ARM64 validation](arm64-validation.md) for the app and the separate 4 KiB and 16 KiB Linux guest checks. Record the kernel, ABI, app version and coverage without storing device logs or user-supplied addresses.

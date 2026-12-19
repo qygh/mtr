@@ -28,5 +28,6 @@ for arch in aarch64 x86_64; do
         "$work"/ncurses_*_"$arch".deb "$work"/ncurses-ui-libs_*_"$arch".deb \
         "$out/mtr-rootless-$arch.deb"
     "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/$arch-linux-android24-clang" \
-        -fPIC -shared -o "$out/resolver-$arch.so" "$src/test/ipinfo-resolver.c"
+        -fPIC -shared -Wl,-z,max-page-size=16384 \
+        -o "$out/resolver-$arch.so" "$src/test/ipinfo-resolver.c"
 done

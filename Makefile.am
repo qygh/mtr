@@ -8,6 +8,7 @@ EXTRA_DIST = \
 	build-aux/git-version-gen \
 	build-aux/mangen.sh \
 	build-aux/mtr.bat \
+	docs/arm64-validation.md \
 	docs/portability.md \
 	docs/release.md \
 	docs/releases/v0.96-rootless.2.md \
@@ -56,7 +57,9 @@ TEST_FILES = \
 	test/termux-smoke.sh \
 	test/termux-acceptance.sh \
 	test/termux-emulator.sh \
+	test/termux-routes.sh \
 	test/android-route.sh \
+	test/arm64-bionic.sh \
 	test/win32-packet.py \
 	test/win32-tcp-info.c \
 	test/wsl1.sh \

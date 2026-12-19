@@ -1,9 +1,14 @@
 #!/system/bin/sh
-# Create an isolated two-hop route in a disposable userdebug Android emulator.
+# Create an isolated two-hop route in a disposable Android or ARM64 test guest.
 # Only the lab setup runs as root. The app uses its own UID.
 set -eu
-if [ "$(getprop ro.kernel.qemu)" != 1 ] || [ "$(id -u)" != 0 ]; then
-    echo 'Expected a disposable Android emulator and the setup UID' >&2
+if [ "$(id -u)" != 0 ]; then
+    echo 'Network setup must run as the guest setup UID' >&2
+    exit 1
+fi
+if ! grep -qw 'mtr_test_guest=1' /proc/cmdline &&
+   ! { command -v getprop >/dev/null && [ "$(getprop ro.kernel.qemu)" = 1 ]; }; then
+    echo 'Expected a disposable emulator' >&2
     exit 1
 fi
 if ip link show mtrtest0 >/dev/null 2>&1 || ip rule | grep -q 'lookup 1900'; then

@@ -47,7 +47,7 @@ guest shell -T 'su 0 sh -s' < "$src/test/android-route.sh"
 guest install -g termux.apk
 cp "$packages/mtr-rootless-x86_64.deb" check/mtr-rootless.deb
 cp "$packages/resolver-x86_64.so" check/resolver.so
-cp "$src"/test/{termux-acceptance,termux-smoke,ipinfo}.sh check/
+cp "$src"/test/{termux-acceptance,termux-smoke,termux-routes,ipinfo}.sh check/
 tar -cf - -C check . |
     guest shell -T "run-as com.termux sh -c 'mkdir -p files/home/check && cd files/home/check && tar -xof -'"
 # Stage the script as the app UID. Let Termux bootstrap itself and run it

@@ -5,6 +5,7 @@ The [v0.96-rootless.2 release](https://github.com/qygh/mtr/releases/tag/v0.96-ro
 
 - [Install, build or test on WSL1](wsl1-native-helper.md)
 - [Install, build or test in Termux](termux-rootless.md)
+- [Repeat the ARM64 Android and Linux tests](arm64-validation.md)
 - [Release notes](releases/v0.96-rootless.2.md) and [release engineering](release.md)
 
 ## Continue development
@@ -66,14 +67,15 @@ Lookups are off by default. Explicit lookups send hop information via the system
 
 ## Validation record
 
-The [platform workflow](https://github.com/qygh/mtr/actions/workflows/win32-packet.yml) and [Linux workflow](https://github.com/qygh/mtr/actions/workflows/test.yaml) run on the branch and release tags. See the [release runs](https://github.com/qygh/mtr/actions?query=branch%3Av0.96-rootless.2) for the tagged build. These are the checks exercised during development of this release.
+The [platform run](https://github.com/qygh/mtr/actions/runs/50554136899) and [Linux run](https://github.com/qygh/mtr/actions/runs/50554136908) passed on the annotated tag [`v0.96-rootless.2` at `d9e62b2`](https://github.com/qygh/mtr/tree/d9e62b27c6a4228e0924bc43fc5d64bec6ae00a4). All six public downloads matched the tested workflow output. The branch also carries the [ARM64 retest procedure](arm64-validation.md) and test-only changes for 16 KiB guests.
 
 | Environment | Passed | Limits |
 | --- | --- | --- |
 | WSL version 1, Windows Server 2022 x64 | Imported a disposable distribution with `--version 1`, verified the version and ran the launcher as Linux UID 1000. Both families passed ICMP, UDP and TCP loopback reports and IP information tests | The Windows CI host can administer the guest. A separate standard Windows account and actual routed Windows paths remain untested |
 | Windows Server 2022 and 2025 x64 | MSVC build and DLL imports, protocol tests, overlapping probes, timeout, UDP size and pattern, closed and listening TCP ports, loopback UDP TTL errors, SDK-format TCP error parsing | The UDP fixture synthesizes ICMP locally. The TCP metadata test substitutes the option read. Neither proves end-to-end Windows router behavior |
 | Termux 0.118.3, Android 14 x86-64 emulator, kernel 6.1 | App terminal with SELinux enforcing, seccomp and zero effective capabilities. Both hops for ICMP, UDP and TCP over both families, including selected ports. IP information and curses passed | Emulator, no physical phone |
-| Termux 0.118.3, Android 10 ARM64 emulator, kernel 4.14 | Installed and upgraded the package under the app UID via `run-as` with SELinux enforcing and zero effective capabilities. Both families passed ICMP and UDP routes, TCP destination checks, IP information and curses | TCP transit hop unknown on this kernel. The `run-as` context differs from an interactive app session. 16 KiB runtime coverage is outstanding |
+| Termux 0.118.3, Android 10 ARM64 emulator, kernel 4.14 | Installed and upgraded the package under the app UID via `run-as` with SELinux enforcing and zero effective capabilities. Both families passed ICMP and UDP routes, TCP destination checks, IP information and curses | TCP transit hop unknown on this kernel. The `run-as` context differs from an interactive app session |
+| ARM64 Linux 6.12.117 with Android runtime libraries | The same released ARM64 binaries passed all ten routed checks and IP information with zero effective capabilities on both 4 KiB and 16 KiB kernels. Used Android 10 libraries on 4 KiB and Android 16 libraries on 16 KiB | Supplemental kernel and ABI check. A full 16 KiB Android app session remains untested |
 | Linux | Ten dual-stack route reports with all capabilities dropped, plus nine `make check` suites including raw probes, denied-socket cases, IP information and distribution checks | Private test network with a router, destination and silent route |
 
 The DNS tests use synthetic TXT responses from `test/ipinfo-resolver.c`, including multiple strings, missing fields, control characters and malformed data. They do not depend on public DNS or validate provider availability. Test fixtures that configure routes or send synthetic ICMP use privileges only in disposable environments. No such privilege is required by the released WSL1 and Termux helpers.
