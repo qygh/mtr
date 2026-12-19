@@ -2,6 +2,7 @@
 
 """Exercise the native Windows helper over redirected streams."""
 
+import socket
 import subprocess
 import sys
 import unittest
@@ -24,11 +25,11 @@ class TestWin32Packet(unittest.TestCase):
             '2 check-support feature ip-4',
             '3 check-support feature icmp ip-version 4',
             '4 check-support feature icmp ip-version 6',
-            '5 check-support feature udp ip-version 4',
+            '5 check-support feature sctp ip-version 4',
             '6 check-support feature version',
             '7 check-support feature ip-6',
             '8 check-support feature icmp',
-            '9 check-support feature udp ip-version 6',
+            '9 check-support feature sctp ip-version 6',
         )
         self.assertEqual(answers[:5], [
             '1 feature-support support ok',
@@ -48,7 +49,7 @@ class TestWin32Packet(unittest.TestCase):
         self.assertEqual(self.run_helper(
             'bad check-support feature ip-4',
             '1 send-probe ip-4 127.0.0.1 ttl 256',
-            '2 send-probe ip-4 127.0.0.1 protocol udp',
+            '2 send-probe ip-4 127.0.0.1 protocol sctp',
             '3 send-probe ip-4 127.0.0.1 timeout 4294967295',
             '4 send-probe ip-4 127.0.0.1 mark 1',
             '5 send-probe ip-4 127.0.0.1 extra ' + 'x' * 4096,
@@ -58,6 +59,10 @@ class TestWin32Packet(unittest.TestCase):
             '9 send-probe ip-4 127.0.0.1 ip-6 ::1',
             '10 send-probe ip-6 invalid',
             '11 send-probe ip-6 fe80::1',
+            '12 send-probe ip-4 127.0.0.1 protocol udp port 0',
+            '13 send-probe ip-6 ::1 protocol tcp local-port 65536',
+            '14 send-probe ip-6 ::1 protocol icmp port 42',
+            '15 send-probe ip-4 127.0.0.1 local-device missing',
         ), [
             '0 invalid-argument',
             '1 invalid-argument',
@@ -71,7 +76,81 @@ class TestWin32Packet(unittest.TestCase):
             '9 invalid-argument',
             '10 invalid-argument',
             '11 invalid-argument',
+            '12 invalid-argument',
+            '13 invalid-argument',
+            '14 invalid-argument',
+            '15 invalid-argument',
         ])
+
+    def require_transport(self, protocol, version):
+        answer, = self.run_helper(f'1 check-support feature {protocol} ip-version {version}')
+        if sys.platform != 'win32' and answer == '1 feature-support support no':
+            self.skipTest(f'Runner lacks the Windows IPv{version} {protocol} socket options')
+        self.assertEqual(answer, '1 feature-support support ok')
+
+    def test_tcp(self):
+        for version, family, address in FAMILIES:
+            with self.subTest(version=version):
+                self.require_transport('tcp', version)
+                with socket.socket(family, socket.SOCK_STREAM) as listener:
+                    listener.bind((address, 0))
+                    listener.listen(1)
+                    listener.settimeout(3)
+                    port = listener.getsockname()[1]
+                    cmd = f'send-probe ip-{version} {address} protocol tcp port {port} ttl 1 timeout 4'
+                    with socket.socket(family, socket.SOCK_STREAM) as temporary:
+                        temporary.bind((address, 0))
+                        source = temporary.getsockname()[1]
+                    line, = self.run_helper(f'1 {cmd} local-port {source} local-ip-{version} {address}')
+                    self.assertRegex(line, rf'^1 reply ip-{version} {address} round-trip-time \d+$')
+                    connection, peer = listener.accept()
+                    connection.close()
+                    self.assertEqual(peer[1], source)
+
+                # A refused connection also identifies the destination.
+                line, = self.run_helper(f'2 {cmd}')
+                self.assertRegex(line, rf'^2 reply ip-{version} {address} round-trip-time \d+$')
+
+    def test_udp_closed_port(self):
+        for version, family, address in FAMILIES:
+            with self.subTest(version=version):
+                self.require_transport('udp', version)
+                with socket.socket(family, socket.SOCK_DGRAM) as temporary:
+                    temporary.bind((address, 0))
+                    port = temporary.getsockname()[1]
+                cmd = f'send-probe ip-{version} {address} protocol udp port {port} ttl 2 timeout 2'
+                lines = self.run_helper(*(f'{i} {cmd}' for i in range(1, 5)))
+                self.assertCountEqual([line.split()[0] for line in lines], ['1', '2', '3', '4'])
+                for line in lines:
+                    self.assertRegex(line, rf'^\d+ reply ip-{version} {address} round-trip-time \d+$')
+
+    def test_udp_payload_and_timeout(self):
+        for version, family, address in FAMILIES:
+            with self.subTest(version=version), socket.socket(family, socket.SOCK_DGRAM) as listener:
+                self.require_transport('udp', version)
+                listener.bind((address, 0))
+                listener.settimeout(4)
+                port = listener.getsockname()[1]
+                with socket.socket(family, socket.SOCK_DGRAM) as temporary:
+                    temporary.bind((address, 0))
+                    source = temporary.getsockname()[1]
+                cmd = (f'9 send-probe ip-{version} {address} protocol udp port {port} '
+                       f'local-port {source} local-ip-{version} {address} '
+                       'ttl 1 timeout 1 size 80 bit-pattern 42\n')
+                with subprocess.Popen(HELPER, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE) as process:
+                    try:
+                        process.stdin.write(cmd.encode('ascii'))
+                        process.stdin.flush()
+                        data, peer = listener.recvfrom(512)
+                        self.assertEqual(peer[1], source)
+                        self.assertEqual(data, b'*' * (52 if version == 4 else 32))
+                        listener.sendto(b'ordinary UDP data', peer)
+                        output, errors = process.communicate(timeout=6)
+                        self.assertEqual((output, errors, process.returncode), (b'9 no-reply\n', b'', 0))
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
 
     def test_overlapping_probes_and_eof(self):
         destinations = {
@@ -107,6 +186,9 @@ class TestWin32Packet(unittest.TestCase):
             finally:
                 if process.poll() is None:
                     process.kill()
+
+
+FAMILIES = [(4, socket.AF_INET, '127.0.0.1'), (6, socket.AF_INET6, '::1')]
 
 
 if __name__ == '__main__':

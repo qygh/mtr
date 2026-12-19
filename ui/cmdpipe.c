@@ -488,8 +488,9 @@ void send_probe_command(
 {
     char command[COMMAND_BUFFER_SIZE];
     int timeout;
-    bool use_local_address = ctl->mtrtype != IPPROTO_ICMP ||
-        ctl->InterfaceAddress || ctl->InterfaceName;
+    /* The packet helper may have a different routing table. Let it pick
+       a source for every transport unless the caller selected one. */
+    bool use_local_address = ctl->InterfaceAddress || ctl->InterfaceName;
 #ifdef SO_MARK
     use_local_address = use_local_address || ctl->mark;
 #endif
