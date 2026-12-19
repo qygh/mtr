@@ -1,7 +1,22 @@
 name: Native Windows packet helper
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the Linux frontend and disposable integration image
+        run: bash packaging/wsl1/build.sh bundle --test-image
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl1-test
+          path: bundle
+          retention-days: 2
+
   build-and-test:
     strategy:
       fail-fast: false
@@ -41,3 +56,23 @@ jobs:
             build-win32/mtr-packet-win32.exe
             COPYING
             BSDCOPYING
+
+  wsl1:
+    needs: [frontend, build-and-test]
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: wsl1-test
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: mtr-packet-win32-x64-windows-2022
+          path: helper
+      - name: Run the bundle as an ordinary Linux user in WSL version 1
+        shell: pwsh
+        run: |
+          Copy-Item helper/build-win32/mtr-packet-win32.exe bundle/
+          ./test/wsl1.ps1

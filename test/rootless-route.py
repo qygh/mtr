@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -12,15 +13,22 @@ import sys
 import time
 
 
-def run(*command):
-    return subprocess.check_output(command, text=True, timeout=15)
+def executable(name):
+    path = shutil.which(name)
+    if path is None:
+        raise RuntimeError(f'Missing test prerequisite: {name}')
+    return path
+
+
+def run(program, *args):
+    return subprocess.check_output([executable(program), *args], text=True, timeout=15)
 
 
 @contextmanager
 def node():
     # Keep the namespace alive until the parent closes the pipe.
     with subprocess.Popen(
-        ['unshare', '--net', sys.executable, '-c',
+        [executable('unshare'), '--net', sys.executable, '-c',
          'import sys; print("ready", flush=True); sys.stdin.read()'],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as process:
@@ -89,7 +97,7 @@ def full_suite(peer):
         try:
             if responder.stdout.readline().strip() != 'ready':
                 raise RuntimeError('Cannot start the isolated test responder')
-            subprocess.run(['make', 'check'], check=True)
+            subprocess.run([executable('make'), 'check'], check=True)
         finally:
             responder.terminate()
 

@@ -230,9 +230,6 @@ class TestWin32Packet(unittest.TestCase):
                         router.bind((hop, 0))
                         router.sendto(message, (address, 0))
                         output, errors = process.communicate(timeout=8)
-                        if sys.platform == 'win32' and f'ttl-expired ip-{version} {hop} '.encode() not in output:
-                            from winsock_errors import diagnose
-                            diagnose(version, family, address, loopback_expiry)
                         self.assertEqual((errors, process.returncode), (b'', 0))
                         self.assertRegex(output.decode('ascii'),
                                          rf'^10 ttl-expired ip-{version} {hop} round-trip-time \d+\n$')

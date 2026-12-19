@@ -9,6 +9,11 @@ EXTRA_DIST = \
 	packaging/termux/cross-build.sh \
 	packaging/termux/package.sh \
 	packaging/win32/build.cmd \
+	packaging/wsl1/build.sh \
+	packaging/wsl1/mtr-wsl1 \
+	packaging/release/fetch-debs.sh \
+	packaging/release/debian.sha256 \
+	packaging/release/termux.sha256 \
 	packet/packet_win32.c \
 	img/mtr_icon.xpm \
 	img/mtr.png
@@ -40,6 +45,8 @@ TEST_FILES = \
 	test/unprivileged-udp.py \
 	test/termux-smoke.sh \
 	test/win32-packet.py \
+	test/wsl1.sh \
+	test/wsl1.ps1 \
 	test/lint.sh
 EXTRA_DIST += $(TEST_FILES)
 

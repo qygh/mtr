@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keep the matching Linux frontend and Windows packet helper together.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+export MTR_PACKET="$here/mtr-packet-win32.exe"
+exec "$here/mtr" "$@"
