@@ -1,4 +1,6 @@
 EXTRA_DIST = \
+	AGENTS.md \
+	README.md \
 	BSDCOPYING \
 	SECURITY \
 	build-aux/mtr.bat \
@@ -13,6 +15,7 @@ EXTRA_DIST = \
 	packaging/wsl1/build.sh \
 	packaging/wsl1/mtr-wsl1 \
 	packaging/release/fetch-debs.sh \
+	packaging/release/bundle.sh \
 	packaging/release/debian.sha256 \
 	packaging/release/termux.sha256 \
 	packet/packet_win32.c \
