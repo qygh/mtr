@@ -3,7 +3,11 @@ on: [push, pull_request]
 
 jobs:
   build-and-test:
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -32,7 +36,7 @@ jobs:
         run: python test/win32-packet.py build-win32/mtr-packet-win32.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: mtr-packet-win32-x64
+          name: mtr-packet-win32-x64-${{ matrix.os }}
           path: |
             build-win32/mtr-packet-win32.exe
             COPYING
