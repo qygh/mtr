@@ -63,6 +63,8 @@ jobs:
           call "%VS_DIR%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
           call packaging\win32\build.cmd "%MTR_VERSION%" build-win32 || exit /b 1
           dumpbin /dependents build-win32\mtr-packet-win32.exe > build-win32\imports.txt
+          cl /nologo /std:c11 /W4 /MT test\win32-tcp-info.c packet\cmdparse.c /link /out:build-win32\check-tcp.exe iphlpapi.lib ws2_32.lib || exit /b 1
+          build-win32\check-tcp.exe || exit /b 1
       - name: Check the helper imports only Windows system DLLs
         shell: pwsh
         run: |

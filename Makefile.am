@@ -52,6 +52,7 @@ TEST_FILES = \
 	test/termux-emulator.sh \
 	test/android-route.sh \
 	test/win32-packet.py \
+	test/win32-tcp-info.c \
 	test/wsl1.sh \
 	test/wsl1.ps1 \
 	test/lint.sh
