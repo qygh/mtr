@@ -71,7 +71,8 @@ The [platform run](https://github.com/qygh/mtr/actions/runs/50554136899) and [Li
 
 | Environment | Passed | Limits |
 | --- | --- | --- |
-| WSL version 1, Windows Server 2022 x64 | Imported a disposable distribution with `--version 1`, verified the version and ran the launcher as Linux UID 1000. Both families passed ICMP, UDP and TCP loopback reports and IP information tests | The Windows CI host can administer the guest. A separate standard Windows account and actual routed Windows paths remain untested |
+| WSL1 on Windows Server 2022 x64, tag tests | Verified WSL version 1 and ran the launcher as Linux UID 1000. Both families passed ICMP, UDP and TCP loopback reports and IP information tests | Loopback tests on an administrative CI host |
+| WSL1 on Windows Server 2022 x64, [published bundle retest](https://github.com/qygh/mtr/actions/runs/50560037459/job/156008343448) | A standard Windows account and Linux UID 1000 saw two routers and the destination in all ten IPv4 and IPv6 reports. All 72 TCP and UDP probes matched replies in independent packet captures. Both ICMP controls passed | Isolated virtual network. The hosted firewall needed [ICMP errors allowed](wsl1-native-helper.md#missing-hops-on-windows) on the test link |
 | Windows Server 2022 and 2025 x64 | MSVC build and DLL imports, protocol tests, overlapping probes, timeout, UDP size and pattern, closed and listening TCP ports, loopback UDP TTL errors, SDK-format TCP error parsing | The UDP fixture synthesizes ICMP locally. The TCP metadata test substitutes the option read. Neither proves end-to-end Windows router behavior |
 | Termux 0.118.3, Android 14 x86-64 emulator, kernel 6.1 | App terminal with SELinux enforcing, seccomp and zero effective capabilities. Both hops for ICMP, UDP and TCP over both families, including selected ports. IP information and curses passed | Emulator, no physical phone |
 | Termux 0.118.3, Android 10 ARM64 emulator, kernel 4.14 | Installed and upgraded the package under the app UID via `run-as` with SELinux enforcing and zero effective capabilities. Both families passed ICMP and UDP routes, TCP destination checks, IP information and curses | TCP transit hop unknown on this kernel. The `run-as` context differs from an interactive app session |
@@ -97,6 +98,6 @@ The harness requires a new network namespace. On a disposable worker that restri
 
 ## Remaining validation
 
-1. Run the [WSL1 routed checklist](wsl1-native-helper.md#acceptance) across a controlled router with a standard Windows account. Verify the Winsock TCP and UDP hop addresses against the router.
+1. For Windows client editions or other network policies, compare the [WSL1 checks](wsl1-native-helper.md#other-networks) with the [controlled Server 2022 results](wsl1-native-helper.md#hosted-routed-test).
 2. Run [Termux acceptance](termux-rootless.md#acceptance) on a current ARM64 kernel in an interactive app, including a 16 KiB page-size system and a physical device if available.
 3. When changing discovery or DNS code, repeat the cross-platform tests. For live DNS validation use authorized targets and a trusted resolver. Record only the versions, outcome and limitations.

@@ -38,6 +38,17 @@ tool="$HOME/.local/bin/mtr-wsl1"
 
 `-vv` should include `ipinfo yes` and the reports should show the loopback destination. See [IP information](portability.md#ip-information) for `--ipinfo` and `--aslookup`. Loopback addresses normally have no public AS number.
 
+### Missing hops on Windows
+
+If ICMP shows a route but TCP shows only the destination and UDP shows no hops, check whether Windows receives and permits the ICMP errors for those probes. An echo reply and a TCP connection can still reach MTR when these errors are filtered. Routers can also rate-limit or suppress replies.
+
+| Expected message | IPv4 type / code | IPv6 type / code |
+| --- | --- | --- |
+| Time Exceeded from a forwarding router | 11 / 0 | 3 / 0 |
+| Port Unreachable from a closed UDP port at the destination | 3 / 3 | 1 / 4 |
+
+Compare the same target with and without `-u` or `-T`. Check the active Windows firewall profile and, if available, compare a capture on the receiving interface with the report. If local policy blocks those messages, an administrator can permit just the required incoming types and codes for the intended interface and trusted peers. Keep the firewall enabled. MTR never changes the rules. A listening UDP service may simply consume the datagram.
+
 ### Using only the helper
 
 `mtr-packet-win32-x64.zip` contains `mtr-packet-win32.exe`, licenses and `REVISION`. Use it when you already have a compatible Linux frontend. Extract it into a Windows directory. In the WSL shell set the helper path and check communication.
@@ -105,6 +116,22 @@ For the portable release build, see [release engineering](release.md).
 ## Acceptance
 
 The [build workflow](https://github.com/qygh/mtr/actions/workflows/win32-packet.yml) runs redirected-pipe tests on Windows Server 2022 and 2025. Only the local synthetic ICMP test sender needs raw-socket permission. The WSL1 job imports a disposable Linux filesystem with `--version 1`, checks the version and runs `test/wsl1.sh` as a non-root Linux user. This tests both executable files, all six loopback combinations and DNS fixtures. To repeat the loopback portion from a checkout on WSL1, run `sh test/wsl1.sh /mnt/c/Tools/mtr-wsl1-x64`.
+
+### Hosted routed test
+
+The [routed workflow](https://github.com/qygh/mtr/blob/wsl1-termux/.github/workflows/wsl1-routed.yml) tests the **published archive**. It checks the SHA-256 digest and `REVISION` before running the bundled launcher, Linux frontend and Windows helper. The Linux build job supplies only a disposable WSL1 filesystem and a diskless guest image.
+
+On Windows Server 2022 a dedicated virtual Ethernet adapter connects the host to two Linux routers in series and a Linux destination. Each guest boots its own kernel in QEMU. Windows has a host route for each test destination. The routers forward packets and generate real Time Exceeded errors. The destination returns TCP resets, accepts TCP connections on port 8080 and returns Port Unreachable for the closed UDP ports. The guests have no path to the internet.
+
+The [original run](https://github.com/qygh/mtr/actions/runs/50558891910) showed both routers for ICMP, only the destination for TCP and no hops for UDP. A [controlled comparison](https://github.com/qygh/mtr/actions/runs/50559183895) found the replies on the virtual link and reproduced the difference in the Windows helper by changing only the lab firewall rules. The [full WSL1 run](https://github.com/qygh/mtr/actions/runs/50559426091) passed with the expected errors allowed. These rules apply only to the test adapter, addresses and message types. The job removes them afterwards.
+
+The [standard-account run](https://github.com/qygh/mtr/actions/runs/50560037459/job/156008343448) used a temporary local user without administrator rights and Linux UID 1000. The probe script checked the Windows identity and group membership from inside WSL1 using `whoami.exe`. Only lab setup and teardown need elevation. The adapter, QEMU and guest images are test dependencies. The released program uses Windows networking directly.
+
+The [probe script](https://github.com/qygh/mtr/blob/wsl1-termux/test/wsl1-routed/probe.sh) checks both families with ICMP, UDP, fixed-port UDP, closed-port TCP and listening-port TCP. Each report must show three replies at each of the two routers and the destination. The [packet checker](https://github.com/qygh/mtr/blob/wsl1-termux/test/wsl1-routed/packets.py) independently matches TCP SYNs and UDP datagrams across all traversed links, including the falling TTL or hop limit, transport ports, quoted packets and replies. Captures stay on the disposable runner.
+
+To repeat the test, re-run **all jobs** in a recent routed workflow run so the short-lived guest images are rebuilt. Changes to the workflow, `test/wsl1.ps1` or `test/wsl1-routed/` on the fork's `wsl1-termux` branch also trigger it. To check another published bundle, update the URL, archive checksum and revision in [run.ps1](https://github.com/qygh/mtr/blob/wsl1-termux/test/wsl1-routed/run.ps1). A source-only change does not change the release under test.
+
+### Other networks
 
 For routed acceptance set `target4` and `target6` to controlled, reachable destinations beyond a router. Run the following through the installed launcher.
 

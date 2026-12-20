@@ -34,7 +34,7 @@ Use a fresh output directory. The bundler prepares the source from `git archive 
 
 The commands below describe the maintainer procedure for a **new** version. Never move an existing published tag for a documentation change. Use an account with permission to push to the fork and manage releases. The GitHub CLI should already be authenticated. Keep credentials out of commands, scripts and logs.
 
-1. Commit the intended changes, notes and version on `wsl1-termux`. Verify a clean worktree, push that branch explicitly to the fork, then check both workflows at that commit. Check that the tag and release do not already exist. The fork's default branch may differ from this development branch.
+1. Commit the intended changes, notes and version on `wsl1-termux`. Verify a clean worktree, push that branch explicitly to the fork, then check **Test compilation** and **WSL1 and Termux builds** at that commit. Check that the tag and release do not already exist. The fork's default branch may differ from this development branch.
 
 ```sh
 repo=qygh/mtr
@@ -88,4 +88,6 @@ gh release view "$tag" --repo "$repo" --json url,isDraft,isPrerelease,tagName,as
 git ls-remote "$remote" refs/heads/wsl1-termux "refs/tags/$tag^{}"
 ```
 
-A later branch tip can include more documentation. The annotated tag and release assets continue to identify the exact released source.
+6. For a WSL1 release, point the [hosted routed test](wsl1-native-helper.md#hosted-routed-test) at the published URL, SHA-256 digest and revision on the development branch. Check both the reports and the packet counts. Record the run link, environment, firewall requirements and outcome in the [validation record](portability.md#validation-record).
+
+A later branch tip can include more documentation and tests. The annotated tag and release assets continue to identify the exact released source.

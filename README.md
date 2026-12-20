@@ -31,7 +31,9 @@ Both terminal builds include `--ipinfo` and `--aslookup`.
 | Termux on x86-64 | `mtr-rootless-x86_64.deb` | [Install as the app user](docs/termux-rootless.md#install-from-the-release) |
 
 Download `SHA256SUMS` with your file. The platform guides show how to verify
-it, install and run MTR without compilation. Some older Android kernels show
+it, install and run MTR without compilation. On WSL1, check the
+[Windows firewall guidance](docs/wsl1-native-helper.md#missing-hops-on-windows)
+if ICMP works but TCP or UDP hops are missing. Some older Android kernels show
 the TCP destination but omit intermediate routers. Use UDP or ICMP in that
 case. See the [support matrix and test results](docs/portability.md) for
 platform limits, IP information privacy and the development handoff.
