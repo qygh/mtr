@@ -1,6 +1,9 @@
 # Address only the newly-created test interface and two private destinations.
 param([Parameter(Mandatory)][string]$Adapter)
 $ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+    throw 'The routed test requires a disposable hosted Windows runner'
+}
 $nic = Get-NetAdapter -Name $Adapter
 if ($nic.InterfaceDescription -notlike 'TAP-Windows*') { throw 'Expected a test TAP interface' }
 $idx = $nic.ifIndex
@@ -39,21 +42,32 @@ function Test-Errors {
     }
 }
 
+# The hosted image can filter the ICMP errors even though echo works.
+# Show the original policy's effect separately, then allow only expected
+# replies from the three lab peers on this test interface.
+Write-Host 'Direct helper control with the original firewall policy'
+Test-Errors
+$rules = @()
 try {
-    & "$PSScriptRoot/../wsl1.ps1" -Routed
-} catch {
-    Write-Host 'Checking the helper directly with the original network policy'
-    Test-Errors
-    # Confine the comparison to the disposable, unbridged test link and the
-    # precise ICMP error types and lab peers. Keep the original test failure.
-    $rules = @()
-    try {
-        $rules += New-NetFirewallRule -DisplayName 'MTR lab ICMPv4 errors' -Direction Inbound -Action Allow -InterfaceAlias $Adapter -Protocol ICMPv4 -IcmpType '11:0','3:3' -LocalAddress '192.0.2.2' -RemoteAddress '192.0.2.1','198.51.100.2','203.0.113.2'
-        $rules += New-NetFirewallRule -DisplayName 'MTR lab ICMPv6 errors' -Direction Inbound -Action Allow -InterfaceAlias $Adapter -Protocol ICMPv6 -IcmpType '3:0','1:4' -LocalAddress '2001:db8:1::2' -RemoteAddress '2001:db8:1::1','2001:db8:2::2','2001:db8:3::2'
-        Write-Host 'Checking with explicit permission for ICMP errors on the test link'
-        Test-Errors
-    } finally {
-        foreach ($rule in $rules) { $rule | Remove-NetFirewallRule }
+    foreach ($f in $families) {
+        $v4 = $f.Bits -eq 32
+        $protocol = if ($v4) { 'ICMPv4' } else { 'ICMPv6' }
+        $transit = if ($v4) { '11:0' } else { '3:0' }
+        $refused = if ($v4) { '3:3' } else { '1:4' }
+        $router2 = if ($v4) { '198.51.100.2' } else { '2001:db8:2::2' }
+        $scope = @{
+            Direction = 'Inbound'
+            Action = 'Allow'
+            InterfaceAlias = $Adapter
+            Protocol = $protocol
+            LocalAddress = $f.Local
+        }
+        $rules += New-NetFirewallRule @scope -DisplayName "MTR lab $protocol time exceeded" -IcmpType $transit -RemoteAddress $f.Next,$router2
+        $rules += New-NetFirewallRule @scope -DisplayName "MTR lab $protocol port unreachable" -IcmpType $refused -RemoteAddress $f.HostIP
     }
-    throw
+    Write-Host 'Running WSL1 with ICMP errors allowed only on the lab link'
+    & "$PSScriptRoot/../wsl1.ps1" -Routed
+} finally {
+    foreach ($rule in $rules) { $rule | Remove-NetFirewallRule }
+    Write-Host "Removed $($rules.Count) lab firewall rules"
 }
