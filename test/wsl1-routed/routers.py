@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+from packets import check_packets
+
 
 def link(local, remote):
     return f'socket,udp=127.0.0.1:{remote},localaddr=127.0.0.1:{local}'
@@ -76,4 +78,5 @@ if __name__ == '__main__':
     with network(sys.argv[1], folder, 'tap,ifname=' + sys.argv[2]):
         run = subprocess.run([which('pwsh.exe'), '-NoProfile', '-File', 'test/wsl1-routed/trace.ps1',
                               sys.argv[2]], timeout=240)
-    sys.exit(run.returncode)
+    verified = check_packets(folder)
+    sys.exit(run.returncode or int(not verified))

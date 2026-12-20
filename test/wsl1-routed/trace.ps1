@@ -26,4 +26,34 @@ foreach ($f in $families) {
     }
     Write-Host "Private test route $prefix via $($f.Next)"
 }
-& "$PSScriptRoot/../wsl1.ps1" -Routed
+function Test-Errors {
+    # Keep separate from the report and packet checks by using other ports.
+    foreach ($f in $families) {
+        $version = if ($f.Bits -eq 32) { 4 } else { 6 }
+        $cmds = foreach ($ttl in 1..3) {
+            "$ttl send-probe ip-$version $($f.HostIP) protocol udp port 56333 ttl $ttl timeout 2"
+            "$(10+$ttl) send-probe ip-$version $($f.HostIP) protocol tcp port 56334 ttl $ttl timeout 2"
+        }
+        Write-Host "IPv$version direct helper replies, UDP tokens 1-3 and TCP 11-13"
+        $cmds | & './bundle/mtr-packet-win32.exe'
+    }
+}
+
+try {
+    & "$PSScriptRoot/../wsl1.ps1" -Routed
+} catch {
+    Write-Host 'Checking the helper directly with the original network policy'
+    Test-Errors
+    # Confine the comparison to the disposable, unbridged test link and the
+    # precise ICMP error types and lab peers. Keep the original test failure.
+    $rules = @()
+    try {
+        $rules += New-NetFirewallRule -DisplayName 'MTR lab ICMPv4 errors' -Direction Inbound -Action Allow -InterfaceAlias $Adapter -Protocol ICMPv4 -IcmpType '11:0','3:3' -LocalAddress '192.0.2.2' -RemoteAddress '192.0.2.1','198.51.100.2','203.0.113.2'
+        $rules += New-NetFirewallRule -DisplayName 'MTR lab ICMPv6 errors' -Direction Inbound -Action Allow -InterfaceAlias $Adapter -Protocol ICMPv6 -IcmpType '3:0','1:4' -LocalAddress '2001:db8:1::2' -RemoteAddress '2001:db8:1::1','2001:db8:2::2','2001:db8:3::2'
+        Write-Host 'Checking with explicit permission for ICMP errors on the test link'
+        Test-Errors
+    } finally {
+        foreach ($rule in $rules) { $rule | Remove-NetFirewallRule }
+    }
+    throw
+}

@@ -64,6 +64,14 @@ TEST_FILES = \
 	test/win32-tcp-info.c \
 	test/wsl1.sh \
 	test/wsl1.ps1 \
+	test/wsl1-routed/build.sh \
+	test/wsl1-routed/init \
+	test/wsl1-routed/packets.py \
+	test/wsl1-routed/probe.sh \
+	test/wsl1-routed/router.sha256 \
+	test/wsl1-routed/routers.py \
+	test/wsl1-routed/run.ps1 \
+	test/wsl1-routed/trace.ps1 \
 	test/lint.sh
 EXTRA_DIST += $(TEST_FILES)
 
