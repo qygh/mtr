@@ -1,4 +1,5 @@
 # Only import and remove our own disposable WSL1 distribution.
+param([switch]$Routed)
 $ErrorActionPreference = 'Stop'
 $name = 'MtrTest-' + [guid]::NewGuid().ToString('N')
 $root = Join-Path $env:RUNNER_TEMP $name
@@ -18,7 +19,12 @@ try {
     Copy-Item "$bundle/mtr", "$bundle/mtr-wsl1", "$bundle/mtr-packet-win32.exe" $testDir
     wsl.exe --distribution $name --user root --exec /bin/sh -c 'grep -q " /mnt/c " /proc/mounts || mount -t drvfs C: /mnt/c'
     if ($LASTEXITCODE -ne 0) { throw 'WSL1 cannot mount the Windows system drive' }
-    wsl.exe --distribution $name --user tester --exec /bin/sh /tests/wsl1.sh $mounted
+    $script = '/tests/wsl1.sh'
+    if ($Routed) {
+        Copy-Item "$PSScriptRoot/wsl1-routed/probe.sh" $testDir
+        $script = "$mounted/probe.sh"
+    }
+    wsl.exe --distribution $name --user tester --exec /bin/sh $script $mounted
     if ($LASTEXITCODE -ne 0) { throw 'WSL1 integration checks failed' }
 } finally {
     wsl.exe --unregister $name

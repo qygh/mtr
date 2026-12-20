@@ -1,0 +1,48 @@
+name: WSL1 routed release tests
+
+on:
+  push:
+    branches: [wsl1-termux]
+    paths:
+      - '.github/workflows/wsl1-routed.yml'
+      - 'test/wsl1-routed/**'
+      - 'test/wsl1.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    if: github.repository == 'qygh/mtr'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare the WSL1 filesystem and diskless Linux router image
+        run: |
+          bash packaging/wsl1/build.sh frontend --test-image
+          bash test/wsl1-routed/build.sh network
+          mv frontend/test-rootfs.tar network/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl1-router-images
+          path: network
+          retention-days: 1
+
+  routed:
+    needs: images
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: wsl1-router-images
+          path: network
+      - name: Trace through two routers from the published WSL1 bundle
+        shell: pwsh
+        run: ./test/wsl1-routed/run.ps1
