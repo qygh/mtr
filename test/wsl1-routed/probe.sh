@@ -4,6 +4,18 @@ set -eu
 export PATH=/bin:/usr/bin
 unset MTR_OPTIONS MTR_PACKET
 test "$(id -u)" = 1000
+# Check the Windows identity across the same interop boundary as the helper.
+# Do not print account names or SIDs into the workflow logs.
+whoami=/mnt/c/Windows/System32/whoami.exe
+account=$("$whoami" /user /fo csv /nh)
+groups=$("$whoami" /groups /fo csv /nh)
+printf '%s\n' "$account" | grep -Fq "\"$2\""
+printf '%s\n' "$groups" | grep -Fq '"S-1-5-32-545"'
+if printf '%s\n' "$groups" | grep -Fq '"S-1-5-32-544"'; then
+    echo 'Windows interop unexpectedly has Administrators membership'
+    exit 1
+fi
+echo 'WSL1 interop matches the standard Windows account without Administrators membership'
 cd "$1"
 echo "Kernel $(uname -r), uid $(id -u)"
 ./mtr-wsl1 --version

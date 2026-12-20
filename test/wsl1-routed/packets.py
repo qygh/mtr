@@ -44,7 +44,10 @@ def decode(ip):
 
 def mode(proto, sport, dport):
     if proto == TCP:
-        return {80: 'tcp', 8080: 'tcp-open'}.get(dport)
+        if dport == 80:
+            return 'tcp'
+        if dport == 8080 and 38000 <= sport <= 38008:
+            return 'tcp-open'
     if proto == UDP:
         if dport == 56111 and sport == 48111:
             return 'udp-fixed'

@@ -69,7 +69,7 @@ function Test-StandardUser {
             RedirectStandardError = "$stage/error.txt"
         }
         $test = Start-Process @options -LoadUserProfile -UseNewEnvironment -Wait -PassThru
-        Get-Content "$stage/output.txt", "$stage/error.txt"
+        (Get-Content -Raw "$stage/output.txt", "$stage/error.txt") -replace "\x00", ""
         if ($test.ExitCode -ne 0) { throw 'Standard Windows user test failed' }
     } finally {
         Remove-LocalUser -SID $user.SID
