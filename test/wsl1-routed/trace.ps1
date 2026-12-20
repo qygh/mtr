@@ -42,6 +42,42 @@ function Test-Errors {
     }
 }
 
+function Test-StandardUser {
+    # Give the probe process its own Windows profile, with no admin group
+    # membership. Only the parent sets up the lab and removes it afterwards.
+    $name = 'MtrLab' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $stage = Join-Path 'C:\' $name
+    $secret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(36))
+    $password = ConvertTo-SecureString ($secret + 'aZ1!') -AsPlainText -Force
+    $user = New-LocalUser -Name $name -Password $password -AccountExpires (Get-Date).AddMinutes(20)
+    try {
+        $users = 'S-1-5-32-545'
+        if (!(Get-LocalGroupMember -SID $users | Where-Object { $_.SID -eq $user.SID })) {
+            Add-LocalGroupMember -SID $users -Member $user
+        }
+        $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
+        New-Item -ItemType Directory -Path "$stage/test/wsl1-routed" -Force | Out-Null
+        Copy-Item -Recurse 'bundle' "$stage/bundle"
+        Copy-Item "$PSScriptRoot/../wsl1.ps1" "$stage/test/"
+        Copy-Item "$PSScriptRoot/probe.sh" "$stage/test/wsl1-routed/"
+        $options = @{
+            FilePath = "$PSHOME\pwsh.exe"
+            ArgumentList = '-NoProfile', '-NonInteractive', '-File', 'test/wsl1.ps1', '-Routed'
+            WorkingDirectory = $stage
+            Credential = $credential
+            RedirectStandardOutput = "$stage/output.txt"
+            RedirectStandardError = "$stage/error.txt"
+        }
+        $test = Start-Process @options -LoadUserProfile -UseNewEnvironment -Wait -PassThru
+        Get-Content "$stage/output.txt", "$stage/error.txt"
+        if ($test.ExitCode -ne 0) { throw 'Standard Windows user test failed' }
+    } finally {
+        Remove-LocalUser -SID $user.SID
+        $password.Dispose()
+        if (Test-Path $stage) { Remove-Item -Recurse -LiteralPath $stage }
+    }
+}
+
 # The hosted image can filter the ICMP errors even though echo works.
 # Show the original policy's effect separately, then allow only expected
 # replies from the three lab peers on this test interface.
@@ -66,7 +102,7 @@ try {
         $rules += New-NetFirewallRule @scope -DisplayName "MTR lab $protocol port unreachable" -IcmpType $refused -RemoteAddress $f.HostIP
     }
     Write-Host 'Running WSL1 with ICMP errors allowed only on the lab link'
-    & "$PSScriptRoot/../wsl1.ps1" -Routed
+    Test-StandardUser
 } finally {
     foreach ($rule in $rules) { $rule | Remove-NetFirewallRule }
     Write-Host "Removed $($rules.Count) lab firewall rules"

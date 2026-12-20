@@ -2,10 +2,23 @@
 param([switch]$Routed)
 $ErrorActionPreference = 'Stop'
 $name = 'MtrTest-' + [guid]::NewGuid().ToString('N')
-$root = Join-Path $env:RUNNER_TEMP $name
 $bundle = (Resolve-Path -Path 'bundle').Path
-$testDir = Join-Path 'C:\' $name
-$mounted = '/mnt/c/' + $name
+if ($Routed) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Run routed probes as a standard Windows user'
+    }
+    Write-Host 'Windows administrator token: false'
+    $homeDir = [Environment]::GetFolderPath('LocalApplicationData')
+    if ($homeDir -notlike 'C:\*') { throw 'Expected a Windows profile on C:' }
+    $root = Join-Path $homeDir "$name-root"
+    $testDir = Join-Path $homeDir $name
+} else {
+    $root = Join-Path $env:RUNNER_TEMP $name
+    $testDir = Join-Path 'C:\' $name
+}
+$mounted = '/mnt/c/' + $testDir.Substring(3).Replace('\', '/')
 $archive = Join-Path $bundle 'test-rootfs.tar'
 wsl.exe --import $name $root $archive --version 1
 if ($LASTEXITCODE -ne 0) { throw 'WSL1 import failed' }
