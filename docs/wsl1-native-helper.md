@@ -47,7 +47,71 @@ If ICMP shows a route but TCP shows only the destination and UDP shows no hops, 
 | Time Exceeded from a forwarding router | 11 / 0 | 3 / 0 |
 | Port Unreachable from a closed UDP port at the destination | 3 / 3 | 1 / 4 |
 
-Compare the same target with and without `-u` or `-T`. Check the active Windows firewall profile and, if available, compare a capture on the receiving interface with the report. If local policy blocks those messages, an administrator can permit just the required incoming types and codes for the intended interface and trusted peers. Keep the firewall enabled. MTR never changes the rules. A listening UDP service may simply consume the datagram.
+Compare [traces to the same destination](#other-networks) before and after the change. Use a target beyond a router and a closed UDP port when checking the final hop. If you can capture packets on the Windows adapter, check whether the missing replies reach it.
+
+If Windows Firewall filters these messages, choose **one** method below. Changing firewall rules requires Windows administrator rights. Running MTR does not. Keep the firewall enabled. MTR never changes the rules.
+
+Both methods allow the listed inbound ICMP errors from any address unless you restrict the sources. Intermediate replies come from routers along the path, so allowing only the destination will miss those hops. These rules do not open TCP or UDP ports or allow incoming echo requests.
+
+#### PowerShell
+
+Open **PowerShell as Administrator** on Windows. Identify the adapter carrying the traffic and its network profile.
+
+```powershell
+Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
+```
+
+Replace `Wi-Fi` and `Private` below with the adapter and profile you want. Use `Domain` for `DomainAuthenticated`. Use `Any` only if the rules should apply to every profile on that adapter, including `Public`. The rules persist until removed.
+
+```powershell
+$scope = @{
+    InterfaceAlias = 'Wi-Fi'
+    Profile = 'Private'
+    Direction = 'Inbound'
+    Action = 'Allow'
+}
+
+New-NetFirewallRule @scope -Name 'MTR-WSL1-ICMPv4' `
+    -DisplayName 'MTR WSL1 IPv4 Traceroute' `
+    -Protocol ICMPv4 -IcmpType '11:0','3:3'
+
+New-NetFirewallRule @scope -Name 'MTR-WSL1-ICMPv6' `
+    -DisplayName 'MTR WSL1 IPv6 Traceroute' `
+    -Protocol ICMPv6 -IcmpType '3:0','1:4'
+```
+
+**Verify** the protocols and type/code pairs, then retry the traces in WSL1.
+
+```powershell
+Get-NetFirewallRule -Name 'MTR-WSL1-ICMPv4','MTR-WSL1-ICMPv6' |
+    Get-NetFirewallPortFilter |
+    Select-Object Protocol, IcmpType
+```
+
+**Remove** both PowerShell rules by their internal names.
+
+```powershell
+Remove-NetFirewallRule -Name 'MTR-WSL1-ICMPv4','MTR-WSL1-ICMPv6'
+```
+
+#### Windows Firewall graphical interface
+
+Press **Win + R**, enter `wf.msc` and press **Enter**. In **Windows Defender Firewall with Advanced Security**, create one inbound rule per row.
+
+| Protocol | Type and code pairs | Rule name |
+| --- | --- | --- |
+| ICMPv4 | `11:0` and `3:3` | MTR WSL1 IPv4 Traceroute |
+| ICMPv6 | `3:0` and `1:4` | MTR WSL1 IPv6 Traceroute |
+
+1. Select **Inbound Rules → New Rule… → Custom**, then **All programs**.
+2. On **Protocol and Ports**, choose the row's **Protocol type**. Select **Customize… → Specific ICMP types**.
+3. Expand the entries and select both pairs for that row. For example, `11:0` means **Type** 11 and **Code** 0. If a pair is missing, choose its **Type** and **Code**, click **Add** and select the new entry. If the wizard only offers entire types, use [PowerShell](#powershell) to restrict the codes. Click **OK**, then **Next**.
+4. On **Scope**, leave **Any IP address** for unknown routes or restrict remote addresses to the trusted routers and destination. Select **Allow the connection** and choose only the network profiles you need.
+5. Enter the rule name from the table and click **Finish**. Repeat for the other protocol.
+
+To restrict a rule to wired or wireless connections, open **Properties → Advanced → Interface types → Customize**. Use PowerShell if you need to limit the rule to one named adapter. Retry the traces in WSL1.
+
+**Remove** the rules in `wf.msc` under **Inbound Rules**. Find both names in the table, right-click each rule and select **Delete**, then confirm. Choose **Disable Rule** instead to turn it off temporarily. Rules created in the wizard have different internal names from those in the PowerShell example.
 
 ### Using only the helper
 
